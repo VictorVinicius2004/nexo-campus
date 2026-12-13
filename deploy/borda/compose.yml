@@ -1,0 +1,23 @@
+# Instância de borda (EC2-1): NGINX + Gateway. Redis e RabbitMQ entram nos blocos 7 e 8.
+services:
+  nginx:
+    image: nginx:1.29-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      CERT_DIR: ${CERT_DIR}
+    volumes:
+      - ../../nginx/templates:/etc/nginx/templates:ro
+      - ../../nginx/html:/usr/share/nginx/html:ro
+      - ../../nginx/certs:/etc/nginx/certs:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+      - /var/www/certbot:/var/www/certbot:ro
+    depends_on:
+      - gateway
+    restart: unless-stopped
+
+  gateway:
+    build: ../../gateway
+    env_file: .env
+    restart: unless-stopped
