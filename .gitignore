@@ -1,0 +1,15 @@
+Local/
+*.pdf
+
+# Segredos
+chaves_API_IA.txt
+.env
+*.env
+!.env.example
+*.pem
+
+# Python e certificados
+.venv/
+__pycache__/
+*.db
+nginx/certs/

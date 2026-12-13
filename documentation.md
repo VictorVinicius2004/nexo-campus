@@ -1,0 +1,813 @@
+# Nexo Campus: Documentação de Arquitetura
+
+*Assistente distribuído do campus com GraphQL e IA. Conectar os serviços do campus e dar sentido às informações.*
+
+> **Status:** v0.3, de 13/12/2026. Arquitetura definida; implementação em andamento. Os itens marcados com `TODO` são completados durante a implementação.
+> **Formato:** estrutura do **arc42** (https://arc42.org), diagramas do **modelo C4** (níveis 1 e 2, https://c4model.com) e **diagramas de sequência UML** para os fluxos. Os diagramas estão em **Mermaid**, que o GitHub exibe automaticamente.
+
+---
+
+## Sumário
+
+1. [Introdução e objetivos](#1-introdução-e-objetivos)
+2. [Restrições](#2-restrições)
+3. [Contexto e escopo (C4, nível 1)](#3-contexto-e-escopo-c4-nível-1)
+4. [Estratégia de solução e opções de arquitetura](#4-estratégia-de-solução-e-opções-de-arquitetura)
+5. [Visão de blocos de construção (C4, nível 2)](#5-visão-de-blocos-de-construção-c4-nível-2)
+6. [Visão de execução: fluxos de mensagens](#6-visão-de-execução-fluxos-de-mensagens)
+7. [Visão de implantação (AWS)](#7-visão-de-implantação-aws)
+8. [Conceitos transversais](#8-conceitos-transversais)
+9. [Decisões de arquitetura (ADRs)](#9-decisões-de-arquitetura-adrs)
+10. [Requisitos de qualidade](#10-requisitos-de-qualidade)
+11. [Riscos e débitos técnicos](#11-riscos-e-débitos-técnicos)
+12. [Glossário](#12-glossário)
+13. [Conceitos de Sistemas Distribuídos aplicados](#13-conceitos-de-sistemas-distribuídos-aplicados)
+
+---
+
+## 1. Introdução e objetivos
+
+### 1.1 Visão geral
+
+No campus, cada setor (biblioteca, secretaria acadêmica, coordenação etc.) mantém **seu próprio sistema**, com seus próprios dados. Para saber se um livro está disponível e até quando vai o semestre, o aluno precisa consultar lugares diferentes.
+
+O **Nexo Campus** é um sistema distribuído que **integra esses sistemas independentes** num **único ponto de acesso GraphQL** e permite fazer perguntas em **linguagem natural**. Um modelo de IA **interpreta a pergunta**, escolhendo quais consultas fazer numa lista fechada; o sistema executa essas consultas nos serviços dos setores **em paralelo**; e a IA **redige a resposta** com base nos dados obtidos, citando as fontes.
+
+Projeto desenvolvido como Trabalho Final da disciplina de Sistemas Distribuídos (BSI, IFNMG, Campus Januária).
+
+### 1.2 Requisitos funcionais
+
+| ID   | Requisito |
+| ---- | --------- |
+| RF01 | O usuário faz uma pergunta em linguagem natural e recebe uma resposta em linguagem natural |
+| RF02 | A resposta informa as fontes: quais consultas foram feitas e em quais serviços |
+| RF03 | O usuário pode fazer as consultas diretamente, sem IA (modo cru), escolhendo-as no catálogo de consultas |
+| RF04 | Se um serviço estiver indisponível, o sistema responde com os dados disponíveis e informa o que faltou |
+| RF05 | Se a IA falhar ao **interpretar** a pergunta (indisponível ou sem entender), o sistema informa isso e oferece as consultas do catálogo para o usuário escolher. Se a IA falhar ao **redigir**, o sistema devolve os dados das consultas já feitas, sem redação |
+| RF06 | Os serviços dos setores permitem atualizar seus dados: a Biblioteca registra empréstimos e devoluções; o Acadêmico altera eventos do calendário |
+| RF07 | Toda atualização de dados gera um evento que invalida o cache do sistema |
+
+### 1.3 Requisitos não funcionais
+
+| ID    | Requisito |
+| ----- | --------- |
+| RNF01 | A IA só pode escolher consultas de um **catálogo fechado e pré-definido**. O mesmo catálogo é usado no modo cru (RF03). A IA nunca escreve nem executa consultas por conta própria |
+| RNF02 | A resposta informa qual provedor/modelo de IA respondeu e qual instância do Assistente atendeu |
+| RNF03 | As operações de escrita (*mutations*) exigem um token do setor; as consultas são públicas |
+| RNF04 | Mesmo com um serviço fora do ar, a resposta chega em até ~10 s (timeout em toda chamada remota) |
+| RNF05 | Dados vindos do cache podem estar desatualizados por, no máximo, o TTL do cache (5 min), e normalmente são invalidados em menos de 1 s por eventos (RF07) |
+| RNF06 | Gateway e Assistente não guardam estado entre requisições (*stateless*), para poderem ser replicados |
+
+### 1.4 *Stakeholders*
+
+| Papel | Expectativa |
+| ----- | ----------- |
+| **Aluno** (principal) | Respostas rápidas e corretas sobre o campus |
+| **Visitante / comunidade externa** | Informações públicas (horários, setores, eventos) |
+| **Funcionário de setor** (biblioteca, secretaria) | Registrar as operações do seu setor (RF06) |
+| **Avaliadores da disciplina** | Ver conceitos de sistemas distribuídos aplicados e demonstráveis |
+
+---
+
+## 2. Restrições
+
+Decisões que **não** foram escolhas de projeto, mas condicionam todas as outras.
+
+| Tipo | Restrição | Origem |
+| ---- | --------- | ------ |
+| Técnica | **GraphQL é obrigatório** | Requisito do trabalho |
+| Técnica | Implantação na **AWS**, em **várias instâncias EC2** | Requisito do trabalho |
+| Técnica | **Python** como linguagem principal | Coerência com a disciplina (asyncio, FastAPI, uv) |
+| Dados | Não há acesso aos sistemas reais do campus. Os serviços dos setores são **simulados** com dados fictícios, mas rodam como **processos reais e separados**, em máquinas diferentes | Limitação prática |
+| Infra | **AWS Academy Learner Lab**, instâncias **t3.micro** (1 GB de RAM): sessões com tempo limitado, IP público muda quando o laboratório reinicia (contornado na borda pelo domínio DuckDNS, que a própria borda atualiza ao iniciar), créditos limitados | Ambiente disponível |
+| IA | Apenas planos **gratuitos** de API de IA, com limites por minuto e por dia | Custo |
+
+---
+
+## 3. Contexto e escopo (C4, nível 1)
+
+### 3.1 Diagrama de contexto
+
+```mermaid
+flowchart TD
+    AlunoEVisitante["Aluno e visitante<br/>[Pessoa]<br/>Faz perguntas sobre o campus"]
+    funcionario["Funcionário de setor<br/>[Pessoa]<br/>Registra operações do setor"]
+
+    sistema["Nexo Campus<br/>[Sistema de Software]<br/>Integra os sistemas dos setores e responde<br/>perguntas em linguagem natural"]
+
+    ia["APIs de IA (Gemini, Groq)<br/>[Sistemas Externos]<br/>Interpretam perguntas e redigem respostas"]
+
+    AlunoEVisitante -- "Pergunta / consulta<br/>[página web, GraphQL sobre HTTPS]" --> sistema
+    funcionario -- "Registra empréstimo, devolução, evento<br/>[GraphQL mutation + token, HTTPS]" --> sistema
+    sistema -- "Prompts<br/>[HTTPS/JSON]" --> ia
+```
+
+### 3.2 Casos de uso
+
+Um caso de uso descreve **o que cada ator consegue fazer** no sistema. Comportamentos internos (paralelismo, falhas, balanceamento) estão nos requisitos não funcionais e na seção 8.
+
+| Ator | Caso de uso | Requisitos |
+| ---- | ----------- | ---------- |
+| Aluno / Visitante | Perguntar em linguagem natural ("O livro X está disponível?") | RF01, RF02, RF04, RF05 |
+| Aluno / Visitante | Consultar dados diretamente, escolhendo uma consulta do catálogo | RF03 |
+| Funcionário da biblioteca | Registrar empréstimo ou devolução de um livro | RF06, RF07, RNF03 |
+| Funcionário da secretaria | Alterar um evento do calendário acadêmico | RF06, RF07, RNF03 |
+
+```mermaid
+usecase-beta
+direction LR
+actor "Aluno ou visitante"
+actor "Funcionário de setor"
+systemBoundary "Nexo Campus"
+	pergunta("perguntar em linguagem natural")
+	consultaCrua("consultar diretamente pelo catálogo")
+	atualizar("registrar operação do setor")
+end
+```
+
+### 3.3 Exemplos de perguntas (casos de teste da demo)
+
+> `TODO`: substituir ou complementar com perguntas reais coletadas com colegas.
+
+| #   | Pergunta | Consultas que a IA deve escolher |
+| --- | -------- | -------------------------------- |
+| 1   | "O livro *Sistemas Distribuídos* do Tanenbaum está disponível?" | `buscarLivros(termo: "Sistemas Distribuídos Tanenbaum")` |
+| 2   | "Que horas a biblioteca fecha na sexta?" | `infoBiblioteca` |
+| 3   | "Quando termina o semestre?" | `calendario(termo: "fim do semestre")` |
+| 4   | "Qual o horário de atendimento da secretaria?" | `setores(termo: "secretaria")` |
+| 5   | "Se eu pegar um livro hoje, preciso devolver antes do fim do semestre?" | `infoBiblioteca` **+** `calendario` (dois serviços, em paralelo) |
+| 6   | "Qual a previsão do tempo amanhã?" | nenhuma: fora do catálogo, o sistema diz que não sabe responder |
+
+### 3.4 Fora do escopo
+
+- Integração com os sistemas reais do campus
+- Autenticação de alunos e dados pessoais (ex.: "meus empréstimos")
+- Modo conversa, com histórico entre perguntas (ver ADR-005)
+- Aplicativo móvel
+
+---
+
+## 4. Estratégia de solução e opções de arquitetura
+
+Quatro estilos arquiteturais foram considerados. Todos aparecem na aula SD 02 (Arquiteturas de Sistemas Distribuídos).
+
+### Opção A: Microsserviços + API Gateway orquestrador (síncrono)
+
+```mermaid
+flowchart LR
+    C[Cliente] --> G[API Gateway GraphQL<br/>orquestrador]
+    G --> B[Biblioteca]
+    G --> A[Acadêmico]
+    G --> AS[Assistente IA]
+```
+
+O gateway é o **único ponto de entrada**. Ele pede ao Assistente que interprete a pergunta, consulta os serviços **em paralelo** e pede ao Assistente que redija a resposta. Toda a comunicação é síncrona (requisição e resposta) via GraphQL sobre HTTP.
+
+### Opção B: Opção A + cache + eventos (híbrida, A + EDA)
+
+```mermaid
+flowchart LR
+    C[Cliente] --> G[API Gateway GraphQL]
+    G --> B[Biblioteca]
+    G --> A[Acadêmico]
+    G --> AS[Assistente IA]
+    B -- "evento: livro.atualizado" --> MQ[(RabbitMQ)]
+    A -- "evento: calendario.atualizado" --> MQ
+    MQ --> G
+    G <--> R[(Redis cache)]
+```
+
+As consultas continuam síncronas. O gateway guarda resultados em **cache**, e as **mudanças de dados** viram **eventos** assíncronos (Pub/Sub) que invalidam esse cache. É a opção A com acréscimos, sem reescrever nada.
+
+### Opção C: GraphQL Federation (supergraph)
+
+```mermaid
+flowchart LR
+    C[Cliente] --> R[Router de Federation<br/>Apollo/Hive]
+    R --> B[Subgraph Biblioteca]
+    R --> A[Subgraph Acadêmico]
+    R --> AS[Subgraph Assistente]
+```
+
+Cada serviço publica um **subgraph**, e um *router* pronto compõe tudo num **supergraph**. É o padrão de mercado em grandes empresas com GraphQL.
+
+### Opção D: Monolito modular
+
+Um único processo com módulos separados (biblioteca, acadêmico, assistente) e um único endpoint GraphQL.
+
+### Comparação
+
+| Critério | A: Gateway orquestrador | B: A + cache + eventos | C: Federation | D: Monolito modular |
+|---|---|---|---|---|
+| Conceitos de SD demonstrados | Alto | **Muito alto** | Alto | **Baixo** |
+| Uso de várias EC2 | Natural | Natural | Natural | Artificial |
+| Esforço | **Baixo/médio** | Médio/alto | Médio/alto (ferramentas novas) | Baixo |
+| Controle da orquestração (paralelismo, timeouts, falha parcial) | **Total, em Python** | Total | Pouco (o router decide) | — |
+| Fluxo da IA (interpretar → consultar → redigir) | Claro, no gateway | Claro, no gateway | O Assistente precisaria consultar o supergraph, criando dependência de volta | Simples |
+| Risco | Baixo | Médio | Médio (composição de schema, ferramenta não-Python) | Baixo, mas **fraco na avaliação** |
+
+### Decisão
+
+**Implementar a opção A primeiro e evoluir para a opção B, que é a arquitetura final entregue.** A ordem garante que sempre exista uma versão funcionando. A opção C fica como **trabalho futuro**, e a opção D é **descartada**, porque não atende ao objetivo da disciplina nem ao requisito de várias instâncias. Justificativas nas ADR-001 e ADR-002 (seção 9).
+
+---
+
+## 5. Visão de blocos de construção (C4, nível 2)
+
+### 5.1 Diagrama de containers
+
+Os serviços **Biblioteca** e **Acadêmico** representam os **sistemas autônomos dos setores**: cada um é dono dos seus dados, tem seu próprio banco e seu próprio deploy. O **núcleo do Nexo Campus** (NGINX, Gateway, Assistente, Redis, RabbitMQ) integra esses sistemas.
+
+```mermaid
+flowchart TB
+    user["Aluno / Visitante"]
+    func["Funcionário de setor"]
+
+    subgraph nucleo["Nexo Campus (núcleo de integração)"]
+        nginx["NGINX<br/>[Reverse proxy + terminação TLS + página web]<br/>Único ponto público de entrada"]
+        gw["Gateway<br/>[Python, FastAPI + Strawberry]<br/>Schema GraphQL público, catálogo de consultas,<br/>orquestração, paralelismo, timeouts, cache"]
+        as1["Assistente #1<br/>[Python, FastAPI + Strawberry]<br/>Interpreta perguntas e redige respostas"]
+        as2["Assistente #2<br/>[réplica]"]
+        redis[("Redis<br/>cache")]
+        mq[["RabbitMQ<br/>eventos"]]
+    end
+
+    subgraph setores["Sistemas dos setores (simulados neste trabalho)"]
+        bib["Serviço Biblioteca<br/>[Python, FastAPI + Strawberry]<br/>Livros, horários, regras de empréstimo"]
+        aca["Serviço Acadêmico<br/>[Python, FastAPI + Strawberry]<br/>Calendário, setores, atendimento"]
+        dbb[("SQLite<br/>Biblioteca")]
+        dba[("SQLite<br/>Acadêmico")]
+    end
+
+    ia["APIs de IA<br/>(Gemini, Groq)"]
+
+    user -->|"HTTPS"| nginx
+    func -->|"HTTPS + token"| nginx
+    nginx -->|"GraphQL / HTTP"| gw
+    gw -->|"GraphQL / HTTP"| bib
+    gw -->|"GraphQL / HTTP"| aca
+    gw -->|"GraphQL / HTTP<br/>(round robin)"| as1
+    gw -->|"GraphQL / HTTP<br/>(round robin)"| as2
+    gw <-->|"RESP"| redis
+    bib --- dbb
+    aca --- dba
+    bib -->|"publica (AMQP)"| mq
+    aca -->|"publica (AMQP)"| mq
+    mq -->|"consome (AMQP)"| gw
+    as1 -->|"HTTPS"| ia
+    as2 -->|"HTTPS"| ia
+```
+
+### 5.2 Responsabilidades
+
+| Container | Responsabilidade (uma frase) | Dono dos dados | Tem estado? |
+|---|---|---|---|
+| **NGINX** | Receber o tráfego externo por HTTPS (terminação TLS), servir a página web e repassar `/graphql` ao Gateway | — | Não |
+| **Gateway** | Expor o schema público, manter o catálogo de consultas e orquestrar as chamadas aos serviços | — (o cache fica no Redis) | **Não** |
+| **Assistente** | Transformar a pergunta numa escolha de consultas (interpretar) e os dados numa resposta em texto (redigir) | — | **Não** (por isso pode ser replicado) |
+| **Biblioteca** | Fornecer e atualizar os dados do acervo e do funcionamento da biblioteca | Livros, horários, regras | Sim (SQLite) |
+| **Acadêmico** | Fornecer e atualizar os dados do calendário e dos setores administrativos | Calendário, setores, contatos | Sim (SQLite) |
+| **Redis** | Guardar o cache de resultados de consultas e de interpretações | Cache (dados temporários, descartáveis) | Sim |
+| **RabbitMQ** | Transportar os eventos de alteração de dados | Mensagens em trânsito | Sim |
+
+> **"Tem estado?"** indica se o componente guarda dados que precisam sobreviver entre uma requisição e outra. Um componente **sem estado** pode ter várias cópias (réplicas), porque qualquer uma atende qualquer requisição. Um componente **com estado** só pode ser replicado se as cópias dos dados forem mantidas consistentes, o que é um problema difícil (ver ADR-006 e ADR-009).
+
+### 5.3 Contratos (APIs GraphQL)
+
+Os schemas são **gerados a partir do código** pelo Strawberry (*code-first*). A fonte da verdade é o arquivo `schema.graphql` de cada serviço, exportado com `uv run strawberry export-schema <modulo>:schema > schema.graphql` e versionado no Git. O GraphiQL de cada serviço (`/graphql` no navegador) mostra o contrato "ao vivo". Abaixo, um resumo do contrato **público** e dos contratos internos.
+
+**Gateway (schema público, o que o cliente vê):**
+```graphql
+type Query {
+  "RF01, RF02, RF04, RF05: pergunta em linguagem natural"
+  perguntar(texto: String!): Resposta!
+
+  "RNF01: catálogo de consultas (usado pela IA e pelo modo cru)"
+  catalogo: [ConsultaDisponivel!]!
+
+  "RF03: consultas diretas (modo cru), as mesmas do catálogo"
+  buscarLivros(termo: String!): [Livro!]!
+  infoBiblioteca: InfoBiblioteca!
+  calendario(termo: String): [EventoAcademico!]!
+  setores(termo: String): [Setor!]!
+}
+
+type Mutation {
+  "RF06, RNF03: exigem o cabeçalho Authorization: Bearer <token do setor>"
+  registrarEmprestimo(livroId: ID!): Livro!
+  registrarDevolucao(livroId: ID!): Livro!
+  atualizarEvento(id: ID!, entrada: EventoEntrada!): EventoAcademico!
+}
+
+enum ModoResposta {
+  IA              # a IA interpretou e redigiu
+  DADOS_CRUS      # a IA interpretou, mas não redigiu: só os dados (RF05)
+  ESCOLHA_MANUAL  # a IA não interpretou (indisponível ou não entendeu): o usuário escolhe no catálogo (RF05)
+}
+
+type Resposta {
+  modo: ModoResposta!
+  texto: String                              # nulo em DADOS_CRUS
+  consultasExecutadas: [ConsultaExecutada!]! # RF02: as fontes
+  dados: JSON                                # resultados das consultas
+  servicosIndisponiveis: [String!]!          # RF04
+  sugestoes: [ConsultaDisponivel!]!          # preenchido em ESCOLHA_MANUAL
+  provedorIA: String                         # RNF02
+  respondidoPor: String                      # RNF02: instância do Assistente
+}
+
+type ConsultaDisponivel { id: String!, servico: String!, descricao: String!, parametros: [String!]! }
+type ConsultaExecutada  { id: String!, servico: String!, parametros: JSON, origem: String! } # origem: "servico" ou "cache"
+
+type Livro { id: ID!, titulo: String!, autor: String!, assunto: String!, ano: Int!, totalExemplares: Int!, disponiveis: Int! }
+type InfoBiblioteca { horarios: [Horario!]!, prazoEmprestimoDias: Int!, limiteLivros: Int!, regras: String! }
+type Horario { diaSemana: String!, abertura: String!, fechamento: String! }
+type EventoAcademico { id: ID!, titulo: String!, tipo: String!, dataInicio: String!, dataFim: String! }
+type Setor { id: ID!, nome: String!, local: String!, horarioAtendimento: String!, contato: String! }
+input EventoEntrada { titulo: String, dataInicio: String, dataFim: String }
+```
+
+**Serviços internos:**
+```graphql
+# Biblioteca
+type Query    { buscarLivros(termo: String!): [Livro!]!, infoBiblioteca: InfoBiblioteca! }
+type Mutation { registrarEmprestimo(livroId: ID!): Livro!, registrarDevolucao(livroId: ID!): Livro! }
+
+# Acadêmico
+type Query    { calendario(termo: String): [EventoAcademico!]!, setores(termo: String): [Setor!]! }
+type Mutation { atualizarEvento(id: ID!, entrada: EventoEntrada!): EventoAcademico! }
+
+# Assistente
+type Query {
+  interpretar(pergunta: String!, catalogo: JSON!): Interpretacao!
+  redigir(pergunta: String!, dados: JSON!, servicosIndisponiveis: [String!]!): Redacao!
+}
+type Interpretacao { consultas: JSON!, provedorIA: String!, instancia: String! } # consultas: [{id, parametros}], lista vazia = fora do escopo
+type Redacao       { texto: String!, provedorIA: String!, instancia: String! }
+```
+
+### 5.4 Papel do GraphQL na arquitetura
+
+O GraphQL é o **protocolo de comunicação síncrona de todo o sistema** e atua em duas camadas:
+
+| Camada | Ligação | Papel do GraphQL |
+| ------ | ------- | ---------------- |
+| 1. API pública | Cliente → Gateway | Schema único do "campus inteiro": um endpoint, o cliente escolhe os campos, resposta parcial nativa (`data` + `errors`), introspecção (GraphiQL) |
+| 2. Comunicação interna | Gateway → Biblioteca, Acadêmico, Assistente | Protocolo uniforme com contratos tipados; o Gateway atua como cliente GraphQL de cada serviço |
+
+**Ligações que não usam GraphQL:**
+
+| Ligação | Protocolo | Motivo |
+|---|---|---|
+| Serviço Assistente → APIs de IA (Gemini, Groq) | HTTPS/JSON de cada provedor | API externa, com formato definido pelo provedor |
+| Serviço → SQLite | SQL | Acesso local, sem rede |
+| Biblioteca e Acadêmico → RabbitMQ → Gateway | AMQP | Comunicação assíncrona por eventos, fora do modelo requisição-resposta |
+| Gateway → Redis | RESP (protocolo do Redis) | Armazenamento chave-valor |
+| NGINX → Gateway | HTTP | O NGINX termina o TLS e repassa o tráfego GraphQL dentro da instância de borda (ADR-012) |
+
+**Cuidados conhecidos:**
+- **Problema N+1:** relacionamentos entre serviços podem gerar uma chamada de rede por item. Mitigação: DataLoader (*batching*). Neste projeto, evita-se esse tipo de relacionamento.
+- **`interpretar` e `redigir` têm natureza de RPC:** foram mantidos em GraphQL para manter o protocolo uniforme. Alternativa futura: gRPC.
+
+### 5.5 Papel da IA na arquitetura
+
+A IA é a **interface de linguagem natural** do sistema, e não a fonte dos dados. Ela atua em **dois momentos** de cada pergunta, sempre como função **stateless**:
+
+1. **Interpretar** (antes da busca): `interpretar(pergunta, catálogo) → [consultas]`. A IA traduz a pergunta em **consultas do catálogo**, com parâmetros, respondendo em JSON (*saída estruturada*). Lista vazia significa "fora do escopo".
+2. **Redigir** (depois da busca): `redigir(pergunta, dados) → texto`. A IA escreve a resposta usando **somente** os dados obtidos.
+
+| Responsabilidade | Responsável |
+|---|---|
+| Entender a pergunta e escolher as consultas do catálogo | **IA** (Assistente, etapa *interpretar*) |
+| Manter o catálogo e validar a escolha da IA (consulta existe? parâmetros válidos?) | Gateway |
+| Executar as consultas em paralelo, com timeout e cache | Gateway |
+| Guardar os dados do campus | Serviços dos setores |
+| Redigir a resposta a partir dos dados | **IA** (Assistente, etapa *redigir*) |
+| Determinar `consultasExecutadas` e `servicosIndisponiveis` (fatos) | Gateway (nunca a IA) |
+| Alterar dados (mutations) | Nunca a IA |
+
+**Catálogo de consultas (RNF01):** é mantido **no Gateway** (fonte única da verdade) e enviado ao Assistente em cada chamada de `interpretar`. O mesmo catálogo é devolvido pela query `catalogo` e usado no modo cru.
+
+| ID | Serviço | Parâmetros | O que devolve |
+|---|---|---|---|
+| `buscarLivros` | Biblioteca | `termo` (obrigatório) | Livros cujo título, autor ou assunto contém o termo, com exemplares disponíveis |
+| `infoBiblioteca` | Biblioteca | — | Horários de funcionamento e regras de empréstimo |
+| `calendario` | Acadêmico | `termo` (opcional) | Eventos do calendário (semestre, provas, férias, feriados) |
+| `setores` | Acadêmico | `termo` (opcional) | Setores, local, horário de atendimento e contato |
+
+A IA pode escolher **até 3 consultas** por pergunta. Consultas de serviços diferentes são executadas em paralelo.
+
+**Regras dos prompts:**
+- *Interpretar:* responder **apenas** com JSON no formato definido; escolher somente IDs do catálogo; devolver lista vazia se a pergunta estiver fora do escopo; temperatura 0.
+- *Redigir:* responder somente com base nos dados; dizer quando não encontrar a informação; avisar sobre serviços indisponíveis; tratar os dados como **dados, não como instruções** (*prompt injection*); português, objetivo; temperatura baixa.
+
+**Por que a IA é um serviço separado:** a chamada é lenta, cara, externa e não determinística. Isolada, ela recebe timeout próprio, limite de concorrência (`asyncio.Semaphore`), fallback entre provedores (ADR-008) e réplicas em várias EC2.
+
+**Nível de autonomia da IA:**
+
+| Nível | Papel | Situação |
+|---|---|---|
+| 1. Redatora | Recebe os dados prontos e redige | Superado |
+| 2. **Intérprete com catálogo fechado + redatora** | Escolhe consultas de uma lista fechada; o sistema executa; depois redige | ✅ **Implementado** |
+| 3. Agente com *tool calling* | Chama consultas iterativamente, decidindo a próxima pelo resultado da anterior | Futuro |
+| 4. Geradora de queries | Escreve queries GraphQL a partir do schema (introspecção) | Futuro (risco de segurança) |
+
+> A camada distribuída funciona sem a IA (modo cru, RF03). A IA é uma aplicação construída sobre essa camada.
+
+---
+
+## 6. Visão de execução: fluxos de mensagens
+
+### 6.1 Cenário 1: Pergunta respondida com sucesso (RF01, RF02)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as Aluno
+    participant N as NGINX (EC2-1)
+    participant G as Gateway (EC2-1)
+    participant R as Redis (EC2-1)
+    participant S as Assistente (EC2-4/5)
+    participant IA as API de IA
+    participant B as Biblioteca (EC2-2)
+    participant A as Acadêmico (EC2-3)
+
+    U->>N: query perguntar(texto)
+    N->>G: repassa a requisição
+    G->>R: interpretação desta pergunta em cache?
+    R-->>G: não
+    G->>S: query interpretar(pergunta, catalogo)
+    S->>IA: prompt de interpretação
+    IA-->>S: JSON [infoBiblioteca, calendario]
+    S-->>G: Interpretacao
+    G->>G: valida as consultas contra o catálogo
+    G->>R: guarda a interpretação (TTL 24 h)
+    par consultas em paralelo (asyncio.gather, com timeout)
+        G->>B: query infoBiblioteca
+        B-->>G: dados da biblioteca
+    and
+        G->>A: query calendario
+        A-->>G: dados acadêmicos
+    end
+    G->>R: guarda os resultados (TTL 5 min)
+    G->>S: query redigir(pergunta, dados)
+    Note over S: asyncio.Semaphore limita<br/>chamadas simultâneas à IA
+    S->>IA: prompt de redação
+    IA-->>S: texto
+    S-->>G: Redacao
+    G-->>N: Resposta { modo: IA, texto, consultasExecutadas, provedorIA, respondidoPor }
+    N-->>U: resposta
+```
+
+> Se a interpretação ou algum resultado já estiver no Redis, o passo correspondente é pulado e a consulta aparece com `origem: "cache"`. Se o Redis estiver fora do ar, o Gateway segue sem cache.
+
+### 6.2 Cenário 2: Um serviço está fora do ar (RF04)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as Aluno
+    participant G as Gateway
+    participant S as Assistente
+    participant B as Biblioteca (EC2 parada)
+    participant A as Acadêmico
+
+    U->>G: query perguntar(texto)
+    G->>S: interpretar(...)
+    S-->>G: [infoBiblioteca, calendario]
+    par
+        G-xB: query infoBiblioteca
+        Note over G,B: timeout (ex.: 2 s) ou conexão recusada
+    and
+        G->>A: query calendario
+        A-->>G: dados acadêmicos
+    end
+    G->>G: dados parciais + servicosIndisponiveis = ["biblioteca"]
+    G->>S: redigir(pergunta, dados parciais, ["biblioteca"])
+    S-->>G: resposta avisando a limitação
+    G-->>U: Resposta { modo: IA, texto, servicosIndisponiveis: [biblioteca] }
+```
+
+### 6.3 Cenário 3: Falhas da IA e fallback entre provedores (RF05, ADR-008)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as Aluno
+    participant G as Gateway
+    participant S as Assistente
+    participant P1 as Gemini
+    participant P2 as Groq
+
+    U->>G: query perguntar(texto)
+    G->>S: interpretar(...)
+    S->>P1: prompt
+    P1--xS: 429 (cota esgotada)
+    Note over S: abre o circuit breaker do Gemini por 60 s
+    S->>P2: prompt
+    alt Groq responde
+        P2-->>S: JSON com as consultas
+        S-->>G: Interpretacao { provedorIA: "groq" }
+        Note over G: segue o fluxo normal (cenário 1)
+    else Groq também falha
+        P2--xS: erro / timeout
+        S-->>G: erro: todos os provedores falharam
+        G-->>U: Resposta { modo: ESCOLHA_MANUAL, sugestoes: catálogo }
+    end
+```
+
+Se a falha acontecer na etapa **redigir** (as consultas já foram feitas), o Gateway devolve `Resposta { modo: DADOS_CRUS, dados, consultasExecutadas }`, sem texto.
+
+### 6.4 Cenário 4: Balanceamento e falha de uma réplica do Assistente
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant G as Gateway
+    participant S1 as Assistente #1 (EC2-4)
+    participant S2 as Assistente #2 (EC2-5)
+
+    G->>S1: interpretar(...) [chamada 1]
+    S1-->>G: ok (instancia = EC2-4)
+    G->>S2: redigir(...) [chamada 2, round robin]
+    S2-->>G: ok (instancia = EC2-5)
+    Note over S1: EC2-4 é parada
+    G-xS1: interpretar(...) [chamada 3]
+    G->>S2: nova tentativa na outra réplica
+    S2-->>G: ok (instancia = EC2-5)
+```
+
+### 6.5 Cenário 5: Atualização de dados invalida o cache (RF06, RF07)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor F as Funcionário
+    participant G as Gateway
+    participant B as Biblioteca
+    participant MQ as RabbitMQ
+    participant R as Redis
+
+    F->>G: mutation registrarEmprestimo(livroId) + token
+    G->>B: repassa a mutation e o cabeçalho Authorization
+    B->>B: valida o token e atualiza o SQLite
+    B--)MQ: publica "biblioteca.livro.atualizado" {livroId}
+    B-->>G: Livro atualizado
+    G-->>F: ok
+    MQ--)G: entrega o evento (consumidor em segundo plano)
+    G->>R: apaga as chaves "dados:biblioteca:*"
+```
+
+> Se o RabbitMQ estiver fora do ar, a atualização no SQLite **é feita mesmo assim** e a falha na publicação é registrada no log. O cache antigo expira sozinho pelo TTL (no máximo 5 min, RNF05).
+
+---
+
+## 7. Visão de implantação (AWS)
+
+### 7.1 Diagrama
+
+```mermaid
+flowchart TB
+    internet(("Internet"))
+    dev(("Desenvolvedor"))
+
+    subgraph aws["AWS Academy Learner Lab: VPC padrão (us-east-1)"]
+        subgraph sgb["Security Group: sg-borda"]
+            ec1["EC2-1 'borda' (pública, domínio DuckDNS)<br/>containers: nginx, gateway, redis, rabbitmq"]
+        end
+        subgraph sgi["Security Group: sg-interno"]
+            ec2["EC2-2<br/>container: biblioteca"]
+            ec3["EC2-3<br/>container: academico"]
+            ec4["EC2-4<br/>container: assistente #1"]
+            ec5["EC2-5<br/>container: assistente #2"]
+        end
+    end
+
+    ia["APIs de IA"]
+
+    internet -->|"HTTPS :443<br/>(:80 só redireciona)"| ec1
+    dev -->|"SSH :22"| ec1
+    ec1 -.->|"SSH :22 (bastion)"| ec2
+    ec1 -->|"IP privado :8000"| ec2
+    ec1 -->|"IP privado :8000"| ec3
+    ec1 -->|"IP privado :8000"| ec4
+    ec1 -->|"IP privado :8000"| ec5
+    ec2 -->|"AMQP :5672"| ec1
+    ec3 -->|"AMQP :5672"| ec1
+    ec4 -->|"HTTPS (saída)"| ia
+    ec5 -->|"HTTPS (saída)"| ia
+```
+
+### 7.2 Mapeamento
+
+Todas as instâncias são **t3.micro**, com a AMI **Debian** (usuário SSH `admin`) e o mesmo par de chaves. Os endereços entre instâncias usam o **IP privado**, que não muda quando a instância é parada e religada (o IP público muda). A borda é acessada por um domínio gratuito do **DuckDNS**, necessário para o certificado HTTPS (ADR-012). Como o IP público da borda muda quando o laboratório reinicia, a própria borda atualiza o DuckDNS ao iniciar (uma chamada HTTP com o token do DuckDNS, guardado só no `.env`). Não se usa Elastic IP, para economizar os créditos do laboratório.
+
+| Instância | Aceita conexões da internet? | Security Group | Containers | Variáveis de ambiente principais |
+|---|---|---|---|---|
+| EC2-1 borda | Sim | sg-borda | nginx, gateway, redis, rabbitmq | `BIBLIOTECA_URL`, `ACADEMICO_URL`, `ASSISTENTE_URLS`, `REDIS_URL`, `RABBITMQ_URL` |
+| EC2-2 | Não | sg-interno | biblioteca | `INSTANCIA_ID`, `TOKEN_SETOR`, `RABBITMQ_URL` |
+| EC2-3 | Não | sg-interno | academico | `INSTANCIA_ID`, `TOKEN_SETOR`, `RABBITMQ_URL` |
+| EC2-4 | Não | sg-interno | assistente | `INSTANCIA_ID`, `IA_PROVEDORES`, `GEMINI_API_KEY`, `GROQ_API_KEY` |
+| EC2-5 | Não | sg-interno | assistente | `INSTANCIA_ID`, `IA_PROVEDORES`, `GEMINI_API_KEY`, `GROQ_API_KEY` |
+
+### 7.3 Regras de rede
+
+| Security Group | Entrada permitida | Origem |
+|---|---|---|
+| sg-borda | TCP 443 (HTTPS) | 0.0.0.0/0 |
+| sg-borda | TCP 80 (só redireciona para HTTPS e valida o certificado) | 0.0.0.0/0 |
+| sg-borda | TCP 5672 (RabbitMQ) | **sg-interno** |
+| sg-borda | TCP 22 (SSH) | IP do desenvolvedor |
+| sg-interno | TCP 8000 | **sg-borda** (referência entre Security Groups) |
+| sg-interno | TCP 22 (SSH) | **sg-borda** (bastion, ADR-013) |
+
+- **Saída:** as duas regras de saída ficam no padrão da AWS (liberar tudo).
+- **IP público das instâncias internas:** elas recebem IP público **apenas para tráfego de saída** (APIs de IA, `git clone`, imagens Docker), já que o Learner Lab não oferece NAT Gateway. Nenhuma regra do `sg-interno` aceita conexões vindas da internet.
+- **Bastion:** o SSH às instâncias internas só é possível passando pela borda, com `ProxyJump` no `~/.ssh/config` do desenvolvedor. A chave privada fica só na máquina do desenvolvedor, nunca é copiada para a borda.
+- Redis (6379) e o painel do RabbitMQ (15672) **não** são expostos: só o Gateway, na mesma instância, os acessa.
+
+### 7.4 Estratégia de deploy
+
+- **Produção:** **Docker Compose em cada instância**, com o código obtido por `git clone` e a configuração por `.env` (fora do Git). Todos os containers com `restart: unless-stopped`.
+- **Certificado HTTPS:** gerado com o **certbot** na própria borda, no modo `--standalone` (antes de subir o NGINX), para o domínio DuckDNS. O container do NGINX monta `/etc/letsencrypt` como somente leitura. Se a emissão falhar, um certificado autoassinado é gerado no mesmo caminho, sem mudar a configuração do NGINX. Renovação (validade de ~90 dias): `certbot renew` com o NGINX servindo o desafio HTTP-01 na porta 80.
+- **Ambiente local:** um único `docker-compose.yml` com todos os serviços, para desenvolvimento e testes, com certificado autoassinado.
+- **Futuro:** Docker Swarm (cluster com as EC2, `docker stack deploy`).
+
+---
+
+## 8. Conceitos transversais
+
+| Tema | Abordagem |
+|---|---|
+| **Configuração** | Nenhum endereço fixo no código. Tudo vem de variáveis de ambiente (12-Factor, fator III). |
+| **Comunicação** | GraphQL sobre HTTP entre os containers (`httpx.AsyncClient`); eventos via AMQP (`aio-pika`). |
+| **Concorrência** | `asyncio` em todos os serviços (I/O-bound); `asyncio.gather` no Gateway para as consultas em paralelo. |
+| **Sincronização** | `asyncio.Semaphore` no Assistente para limitar chamadas simultâneas à IA. |
+| **Tolerância a falhas** | Timeout em toda chamada remota; resposta parcial com `servicosIndisponiveis`; fallback entre provedores de IA com circuit breaker (ADR-008); modos `DADOS_CRUS` e `ESCOLHA_MANUAL` (RF05); nova tentativa em outra réplica do Assistente; funcionamento sem cache se o Redis cair; `restart: unless-stopped`. |
+| **Cache** | Redis com TTL. Chaves `interp:<pergunta normalizada>` (24 h) e `dados:<serviço>:<consulta>:<parâmetros>` (5 min). Invalidação por eventos (RF07). |
+| **Consistência** | Disponibilidade com atraso limitado (ADR-009): o cache pode servir dados até 5 min desatualizados; as escritas vão sempre ao único dono do dado. |
+| **Balanceamento** | Round robin no Gateway entre as URLs de `ASSISTENTE_URLS`, com nova tentativa na réplica seguinte (ADR-011). |
+| **Saúde** | `GET /health` em cada serviço. |
+| **Observabilidade** | Logs com `INSTANCIA_ID` e o tempo de cada chamada; `respondidoPor`, `provedorIA` e `origem` (serviço ou cache) na resposta. |
+| **Erros GraphQL** | Uso de `data` e `errors` na mesma resposta (resposta parcial nativa do GraphQL). |
+| **Segurança** | Só a borda aceita conexões da internet; HTTPS com terminação TLS no NGINX (ADR-012); SSH às instâncias internas só pela borda (bastion, ADR-013); serviços internos isolados por Security Group; chaves de IA e tokens só no `.env` (fora do Git); mutations com token do setor (ADR-010); a IA só escolhe consultas de um catálogo fechado, validado pelo Gateway (RNF01); dados tratados como dados, nunca como instruções (*prompt injection*). |
+| **Estado** | Gateway e Assistente são **stateless** (RNF06). O estado fica nos bancos de cada serviço; o Redis guarda apenas cache descartável. |
+
+---
+
+## 9. Decisões de arquitetura (ADRs)
+
+> Formato curto de Michael Nygard: Contexto / Decisão / Consequências.
+
+### ADR-001: Microsserviços em vez de monolito
+- **Contexto:** os dados do campus pertencem, no mundo real, a **setores e sistemas diferentes**. O trabalho exige conceitos de SD e o uso de várias EC2.
+- **Decisão:** cada setor é um serviço autônomo (Biblioteca, Acadêmico), simulando o sistema próprio do setor; a IA fica num serviço separado; o Gateway integra todos.
+- **Consequências:** (+) integração de sistemas heterogêneos, escalabilidade granular, isolamento de falhas. (−) mais complexidade de comunicação e deploy.
+
+### ADR-002: Gateway orquestrador próprio em Python em vez de GraphQL Federation
+- **Contexto:** a Federation exige um router não-Python e composição de schemas; o paralelismo, os timeouts e a falha parcial são o foco didático.
+- **Decisão:** gateway próprio (FastAPI + Strawberry), cujos *resolvers* chamam os serviços.
+- **Consequências:** (+) controle total e conceitos visíveis no código. (−) o schema público é mantido à mão. A Federation fica como trabalho futuro.
+
+### ADR-003: Dados enviados no prompt em vez de RAG
+- **Contexto:** os dados são estruturados e pequenos, e já são obtidos por consultas aos serviços.
+- **Decisão:** o Gateway executa as consultas escolhidas e envia os resultados ao Assistente, que os inclui no prompt de redação. Sem banco vetorial nem *embeddings*.
+- **Consequências:** (+) simples, previsível e sem infraestrutura extra. (−) não serve para documentos longos (regimento, editais). Evolução: um serviço de documentos com índice vetorial, consultado como mais um serviço.
+
+### ADR-004: A IA interpreta a pergunta escolhendo consultas de um catálogo fechado
+- **Contexto:** o usuário escreve em linguagem natural; o sistema precisa saber **onde** e **o que** pesquisar. Consultar todos os serviços em toda pergunta não escala e não usa a pergunta para dirigir a busca. Deixar a IA gerar queries livremente é arriscado.
+- **Decisão:** uma primeira chamada à IA (`interpretar`) traduz a pergunta em consultas do catálogo (RNF01), em JSON. O Gateway valida a escolha e executa as consultas. Uma segunda chamada (`redigir`) escreve a resposta.
+- **Consequências:** (+) busca dirigida pela pergunta; a IA nunca executa nada; o catálogo serve também ao modo cru. (−) duas chamadas à IA por pergunta, o que gasta a cota mais rápido (mitigado pelo cache de interpretações, ADR-009); a IA pode escolher mal (mitigado pelas fontes na resposta).
+
+### ADR-005: Sem modo conversa
+- **Contexto:** o objetivo é tirar dúvidas pontuais sobre o campus. Um modo conversa aumenta o prompt a cada mensagem (mais gasto de cota), abre espaço para uso fora do propósito e exige guardar histórico.
+- **Decisão:** cada pergunta é independente. O modo conversa fica fora do escopo.
+- **Consequências:** (+) Gateway e Assistente totalmente stateless; menor gasto com IA. (−) o usuário precisa repetir o contexto em perguntas de acompanhamento. Se for implementado no futuro: histórico no Redis por `conversaId` com TTL, sem login.
+
+### ADR-006: SQLite por serviço
+- **Decisão:** cada serviço de setor tem seu próprio SQLite, populado com dados fictícios.
+- **Consequências:** (+) sem containers extras, mantendo "banco por serviço". (−) esses serviços não podem ter réplicas: seria preciso manter as cópias dos dados consistentes entre si (teorema CAP).
+
+### ADR-007: Docker Compose por instância em vez de Swarm/K3s
+- **Decisão:** um Compose por EC2; Swarm como trabalho futuro.
+- **Consequências:** (+) simples e depurável. (−) sem recuperação automática quando uma instância inteira cai.
+
+### ADR-008: Vários provedores de IA com fallback em cadeia
+- **Contexto:** a API de IA é uma dependência externa sujeita a cota esgotada (HTTP 429), instabilidade e lentidão. Os planos gratuitos têm limites por minuto e por dia.
+- **Decisão:** cadeia ordenada e configurável (`IA_PROVEDORES=gemini,groq`): **Gemini → Groq → modos de degradação do RF05**. Cada provedor fica atrás de uma interface comum (Adapter/Strategy), com timeout próprio, **orçamento de tempo total** e **circuit breaker** por provedor (estado em memória, por réplica).
+- **Consequências:** (+) elimina o ponto único de falha da IA; `provedorIA` torna o fallback demonstrável. (−) mais código e chaves; estilos de resposta diferentes por provedor; cada réplica aprende sozinha o estado dos disjuntores.
+- `TODO`: registrar os limites reais de cada plano e os modelos usados.
+
+### ADR-009: Disponibilidade com atraso limitado (cache com TTL + invalidação por eventos)
+- **Contexto:** pelo teorema CAP, quando há cópias de um dado (aqui, o cache), é preciso escolher entre sempre responder (disponibilidade) e nunca responder com dado velho (consistência). Para informações do campus, um dado alguns minutos atrasado tem custo baixo (no pior caso, o aluno vai à biblioteca e o livro já saiu).
+- **Decisão:** priorizar a disponibilidade, com atraso limitado: TTL de 5 min nos resultados, invalidação imediata por eventos (RF07) e indicação de `origem: "cache"` na resposta. As escritas vão sempre ao serviço dono do dado, que é a única cópia "oficial". A interpretação (pergunta → consultas) não depende dos dados e fica 24 h em cache.
+- **Consequências:** (+) menos chamadas aos serviços e à IA; o sistema responde mesmo se o RabbitMQ cair. (−) janela de até 5 min com dado desatualizado se um evento se perder. Evolução: padrão *outbox* para garantir a publicação dos eventos.
+
+### ADR-010: Token por setor nas mutations, sem login de usuários
+- **Contexto:** consultas são públicas, mas atualizações (RF06) não podem ficar abertas. Não há usuários cadastrados (seção 3.4).
+- **Decisão:** cada serviço de setor exige `Authorization: Bearer <TOKEN_SETOR>` nas mutations e valida o token ele mesmo (o dono do dado decide). O Gateway apenas repassa o cabeçalho.
+- **Consequências:** (+) simples e sem estado. (−) não identifica qual funcionário fez a operação. Evolução: login com JWT, que qualquer réplica valida sozinha.
+
+### ADR-011: Balanceamento do Assistente no Gateway (lado do cliente)
+- **Contexto:** há duas réplicas do Assistente; é preciso distribuir as chamadas e contornar uma réplica caída. O NGINX também poderia fazer isso.
+- **Decisão:** o Gateway mantém a lista `ASSISTENTE_URLS`, alterna entre elas (round robin) e, se uma falhar, tenta a seguinte.
+- **Consequências:** (+) balanceamento e nova tentativa visíveis no código Python, fáceis de demonstrar. (−) a lista de réplicas é fixa na configuração (sem descoberta de serviços).
+
+### ADR-012: HTTPS com terminação TLS no NGINX (DuckDNS + Let's Encrypt)
+- **Contexto:** as mutations levam o token do setor no cabeçalho `Authorization`. Em HTTP, ele trafegaria em texto puro pela internet e poderia ser capturado e reutilizado. Um certificado válido exige um nome de domínio, e o IP público do Learner Lab muda quando o laboratório reinicia.
+- **Decisão:** HTTPS só na borda: o NGINX recebe na porta 443, termina o TLS e repassa ao Gateway em HTTP, dentro da mesma instância. A borda é apontada por um domínio gratuito do DuckDNS, atualizado pela própria borda ao iniciar (sem Elastic IP, para economizar créditos), e o certificado é emitido pelo Let's Encrypt (certbot). A porta 80 só redireciona para HTTPS e atende a validação do certificado. Fallback: certificado autoassinado no mesmo caminho.
+- **Consequências:** (+) token e perguntas criptografados no trecho público; nenhum serviço Python muda; sem aviso do navegador. (−) o tráfego dentro da VPC continua em HTTP (aceitável numa rede privada isolada por Security Groups; evolução: TLS mútuo entre os serviços); dependência de um serviço externo de DNS; o certificado precisa ser renovado a cada ~90 dias.
+
+### ADR-013: Acesso SSH às instâncias internas pela borda (bastion host)
+- **Contexto:** todas as instâncias precisam de SSH para o deploy, mas cada porta 22 aberta à internet é uma superfície de ataque.
+- **Decisão:** só a borda aceita SSH do IP do desenvolvedor. As instâncias internas aceitam SSH apenas vindo do `sg-borda`, e o acesso é feito com `ProxyJump`, sem copiar a chave privada para a borda.
+- **Consequências:** (+) uma única porta 22 exposta (menor superfície de ataque, defesa em profundidade). (−) se a borda cair, perde-se o SSH às internas; em emergência, libera-se temporariamente a porta 22 do `sg-interno` para o IP do desenvolvedor.
+
+### ADR-014: Componentes de entrada e de infraestrutura juntos na instância de borda
+- **Contexto:** NGINX, Gateway, Redis e RabbitMQ poderiam ficar em instâncias separadas, mas o Learner Lab limita o número de instâncias e os créditos.
+- **Decisão:** os quatro rodam na borda, **cada um no seu container**. Eles se comunicam só pela rede, com endereços vindos de variáveis de ambiente (`REDIS_URL`, `RABBITMQ_URL`): estão **juntos na mesma máquina, mas não acoplados**.
+- **Consequências:** (+) menos instâncias; mover Redis e RabbitMQ para outra instância é só trocar o `.env`. (−) **destino compartilhado**: se a borda cair, os quatro caem juntos. A falha do Redis ou do RabbitMQ apenas degrada o sistema (sem cache; cache expira pelo TTL), mas a entrada (NGINX + Gateway) é um **ponto único de falha**. Evolução: duas ou mais instâncias de borda com NGINX + Gateway, atrás de um Load Balancer da AWS, o que é possível porque o Gateway é stateless (RNF06); Redis e RabbitMQ passam então para uma instância própria, compartilhada pelas bordas.
+
+---
+
+## 10. Requisitos de qualidade
+
+### Cenários de qualidade (testáveis na demo)
+
+| ID | Qualidade | Cenário | Resposta esperada |
+|---|---|---|---|
+| Q1 | Disponibilidade | A instância da Biblioteca é parada durante o uso | O sistema responde com os dados do Acadêmico e informa que a Biblioteca está indisponível (RF04, RNF04) |
+| Q2 | Disponibilidade | Uma réplica do Assistente é parada | As perguntas continuam sendo respondidas pela outra réplica |
+| Q3 | Disponibilidade | Nenhum provedor de IA responde na interpretação | `modo: ESCOLHA_MANUAL`, com o catálogo para o usuário escolher (RF05) |
+| Q4 | Disponibilidade | A IA falha só na redação | `modo: DADOS_CRUS`, com os dados das consultas (RF05) |
+| Q5 | Escalabilidade | Várias perguntas seguidas | As chamadas alternam entre as réplicas (`respondidoPor`) |
+| Q6 | Consistência | Um empréstimo é registrado e o livro é consultado logo depois | A consulta já mostra a nova quantidade disponível (cache invalidado pelo evento) |
+| Q7 | Desempenho | A mesma pergunta é feita duas vezes | A segunda resposta usa o cache (`origem: "cache"`) e não chama a IA para interpretar |
+| Q8 | Recuperação | A instância parada é religada | O serviço volta a responder sem intervenção manual nos containers |
+| Q9 | Transparência | O cliente faz uma consulta | O cliente usa um único endpoint, sem conhecer os serviços internos |
+
+---
+
+## 11. Riscos e débitos técnicos
+
+| Risco | Probabilidade | Impacto | Mitigação |
+|---|---|---|---|
+| Escopo completo (A + B) em pouco tempo | Alta | Alto | Ordem de implementação em que sempre existe uma versão funcionando: A primeiro, depois cache, eventos e mutations |
+| Problemas de rede ou Security Groups na AWS | Alta | Alto | Fazer um deploy de teste cedo, com 2 instâncias |
+| Chaves e limites das APIs de IA | Média | Alto | Obter as chaves primeiro; cache de interpretações; modos do RF05 |
+| Memória da t3.micro na borda (nginx, gateway, redis, rabbitmq) | Média | Médio | Limitar a memória do RabbitMQ; se faltar, mover redis e rabbitmq para uma EC2-6 |
+| Sessão do Learner Lab expirar na apresentação | Média | Alto | Iniciar a sessão com antecedência; `restart: unless-stopped` |
+| IA escolher a consulta errada ou devolver JSON inválido | Média | Médio | Validação no Gateway; `ESCOLHA_MANUAL`; fontes na resposta |
+| IA inventar informações (alucinação) | Média | Médio | Prompt restrito aos dados; mostrar as fontes |
+| Queda da instância de borda (ponto único de falha) | Baixa | Alto | `restart: unless-stopped`; evolução com várias bordas atrás de um Load Balancer (ADR-014) |
+| Falha na emissão do certificado (DNS não propagado, limite do Let's Encrypt) | Média | Médio | Testar o DNS antes; fallback para certificado autoassinado no mesmo caminho (ADR-012) |
+
+**Débitos técnicos assumidos:** sem login de usuários (token por setor); sem modo conversa; serviços com estado sem réplicas; testes automatizados limitados; circuit breaker sem estado compartilhado entre réplicas; eventos podem se perder se o RabbitMQ cair (sem *outbox*); entrada (NGINX + Gateway) sem redundância (ADR-014); tráfego interno da VPC sem TLS (ADR-012).
+
+---
+
+## 12. Glossário
+
+| Termo | Definição |
+|---|---|
+| **API Gateway** | Ponto único de entrada que roteia, protege e orquestra as chamadas aos serviços |
+| **Catálogo de consultas** | Lista fechada das consultas que a IA (e o usuário, no modo cru) pode escolher |
+| **Modo cru** | Uso do sistema sem IA: o usuário escolhe a consulta e recebe os dados |
+| **Resolver** | Função que obtém os dados de um campo GraphQL |
+| **Subgraph / Supergraph** | Na Federation: o schema de um serviço / o schema composto de todos |
+| **Stateless** | Componente que não guarda estado entre requisições e, por isso, pode ser replicado livremente |
+| **Cache / TTL** | Cópia temporária de um resultado para evitar buscá-lo de novo / tempo de vida dessa cópia |
+| **Pub/Sub** | Comunicação em que produtores publicam eventos sem saber quem vai consumi-los |
+| **Teorema CAP** | Em caso de partição de rede, um sistema com dados replicados precisa escolher entre consistência e disponibilidade |
+| **Circuit breaker** | Mecanismo que para de chamar um serviço que está falhando, por um tempo, para não desperdiçar recursos |
+| **LLM** | *Large Language Model*, o modelo de IA que gera texto |
+| **Saída estruturada** | Resposta do LLM num formato definido (aqui, JSON), que o programa consegue validar |
+| **Tool calling** | Capacidade de o LLM pedir a execução de funções definidas pelo desenvolvedor |
+| **RAG** | *Retrieval-Augmented Generation*: buscar documentos relevantes e incluí-los no prompt |
+| **Security Group** | Firewall virtual da AWS associado a instâncias |
+| **HTTPS / TLS** | HTTP criptografado; o TLS é o protocolo que faz a criptografia e garante, pelo certificado, a identidade do servidor |
+| **Terminação TLS** | O proxy de entrada decifra o HTTPS e repassa as requisições em HTTP pela rede interna |
+| **Bastion host** | Única máquina acessível por SSH da internet, usada como passagem para as demais |
+| **Ponto único de falha (SPOF)** | Componente cuja falha derruba o sistema inteiro |
+| **ADR** | *Architecture Decision Record*: registro curto de uma decisão de arquitetura |
+
+---
+
+## 13. Conceitos de Sistemas Distribuídos aplicados
+
+> Base para a seção "Finalidade" do README. Marcar ✅ **apenas** quando estiver implementado de fato.
+
+| Conceito (aula) | Onde aparece | Implementado? |
+|---|---|---|
+| Arquitetura cliente-servidor (SD 02) | Cliente ↔ NGINX ↔ Gateway ↔ Serviços | ⬜ |
+| Microsserviços e API Gateway (SD 02) | Seções 4 e 5 | ⬜ |
+| Transparência de acesso, localização, replicação e falha (SD 01) | Um único schema público; réplicas e falhas ocultas do cliente | ⬜ |
+| Escalabilidade horizontal e balanceamento de carga (SD 01) | Réplicas do Assistente em EC2 diferentes, round robin no Gateway | ⬜ |
+| Componentes stateless (SD 01) | Gateway e Assistente | ⬜ |
+| Concorrência com asyncio, I/O-bound (SD 03) | `async`/`await` em todos os serviços; `asyncio.gather` | ⬜ |
+| Sincronização com semáforo (SD 05) | `asyncio.Semaphore` no Assistente | ⬜ |
+| Comunicação entre processos e sockets TCP (SD 06/08) | GraphQL/HTTP e AMQP sobre TCP entre máquinas | ⬜ |
+| Tolerância a falhas | Timeouts, resposta parcial, fallback de IA, circuit breaker, nova tentativa | ⬜ |
+| EDA, Pub/Sub e Produtor-Consumidor (SD 02/05) | Serviços publicam no RabbitMQ; Gateway consome | ⬜ |
+| Cache e consistência (apresentação Redis) | Redis com TTL e invalidação por eventos; ADR-009 (CAP) | ⬜ |
+| Deploy distribuído (apresentação Deploy Moderno) | 5 EC2 + Docker Compose | ⬜ |

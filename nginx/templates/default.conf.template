@@ -1,0 +1,49 @@
+# Configuração do NGINX da borda. A imagem oficial passa este arquivo pelo envsubst
+# ao iniciar: ${CERT_DIR} vira a pasta do certificado (só variáveis definidas no
+# ambiente são trocadas; as do NGINX, como $host, ficam intactas).
+
+# Porta 80: só redireciona para HTTPS e atende a validação do Let's Encrypt.
+server {
+    listen 80;
+    server_name _;
+
+    location /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+    }
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+# Porta 443: terminação TLS. Daqui para dentro o tráfego segue em HTTP (ADR-012).
+server {
+    listen 443 ssl;
+    server_name _;
+
+    ssl_certificate     ${CERT_DIR}/fullchain.pem;
+    ssl_certificate_key ${CERT_DIR}/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+
+    # Página web estática.
+    location / {
+        root  /usr/share/nginx/html;
+        index index.html;
+    }
+
+    # API GraphQL (a partir do bloco 4).
+    location /graphql {
+        proxy_pass http://gateway:8000/graphql;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+
+    # Rotas auxiliares do Gateway: /api/health e /api/status.
+    location /api/ {
+        proxy_pass http://gateway:8000/;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+}

@@ -1,0 +1,9 @@
+[project]
+name = "biblioteca"
+version = "0.1.0"
+description = "Add your description here"
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi>=0.168.0",
+    "uvicorn[standard]>=0.56.0",
+]

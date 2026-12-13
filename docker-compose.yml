@@ -1,0 +1,52 @@
+# Ambiente LOCAL: todos os serviços numa máquina, para desenvolvimento e testes.
+# Na AWS cada instância terá o seu próprio Compose (bloco 3).
+# Antes do primeiro uso: sh nginx/gerar-cert-local.sh
+
+services:
+  nginx:
+    image: nginx:1.29-alpine
+    ports:
+      - "8080:80"
+      - "8443:443"
+    environment:
+      CERT_DIR: /etc/nginx/certs
+    volumes:
+      - ./nginx/templates:/etc/nginx/templates:ro
+      - ./nginx/html:/usr/share/nginx/html:ro
+      - ./nginx/certs:/etc/nginx/certs:ro
+    depends_on:
+      - gateway
+    restart: unless-stopped
+
+  gateway:
+    build: ./gateway
+    environment:
+      INSTANCIA_ID: gateway-local
+      BIBLIOTECA_URL: http://biblioteca:8000
+      ACADEMICO_URL: http://academico:8000
+      ASSISTENTE_URLS: http://assistente1:8000,http://assistente2:8000
+    restart: unless-stopped
+
+  biblioteca:
+    build: ./biblioteca
+    environment:
+      INSTANCIA_ID: biblioteca-local
+    restart: unless-stopped
+
+  academico:
+    build: ./academico
+    environment:
+      INSTANCIA_ID: academico-local
+    restart: unless-stopped
+
+  assistente1:
+    build: ./assistente
+    environment:
+      INSTANCIA_ID: assistente-local-1
+    restart: unless-stopped
+
+  assistente2:
+    build: ./assistente
+    environment:
+      INSTANCIA_ID: assistente-local-2
+    restart: unless-stopped
