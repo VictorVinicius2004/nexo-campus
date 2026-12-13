@@ -8,10 +8,13 @@ from contextlib import asynccontextmanager
 import strawberry
 from fastapi import FastAPI
 from strawberry.fastapi import GraphQLRouter
+from strawberry.scalars import JSON
 
 from cache import criar_cache
 from catalogo import CATALOGO, ConsultaPedida, validar
 from consultas import executar_consultas
+from eventos import consumir_eventos
+from mutacoes import ATUALIZAR_EVENTO, REGISTRAR_DEVOLUCAO, REGISTRAR_EMPRESTIMO, repassar_mutacao
 from pergunta import Pergunta
 from servicos import Assistentes, ClienteGraphQL, Setores
 from tipos import ConsultaDisponivel, ConsultaEntrada, Parametro, Resposta, ResultadoConsultas
@@ -23,6 +26,7 @@ URLS_SETORES = {
     "biblioteca": os.getenv("BIBLIOTECA_URL", "http://localhost:8001"),
     "academico": os.getenv("ACADEMICO_URL", "http://localhost:8002"),
 }
+RABBITMQ_URL = os.getenv("RABBITMQ_URL")
 ASSISTENTE_URLS = [url.strip() for url in os.getenv("ASSISTENTE_URLS", "http://localhost:8003").split(",")]
 
 cliente_setores = ClienteGraphQL(timeout_s=float(os.getenv("TIMEOUT_SERVICOS_S", "3")))
@@ -65,16 +69,42 @@ class Query:
         return await executar_consultas(setores, cache, pedidas)
 
 
+@strawberry.input
+class EventoEntrada:
+    titulo: str | None = None
+    data_inicio: str | None = None
+    data_fim: str | None = None
+
+
+@strawberry.type
+class Mutation:
+    @strawberry.mutation(description="RF06: registra um empréstimo; exige Authorization: Bearer <token da biblioteca>")
+    async def registrar_emprestimo(self, info: strawberry.Info, livro_id: strawberry.ID) -> JSON:
+        return await repassar_mutacao(setores, info, "biblioteca", REGISTRAR_EMPRESTIMO, {"livroId": livro_id})
+
+    @strawberry.mutation(description="RF06: registra uma devolução; exige Authorization: Bearer <token da biblioteca>")
+    async def registrar_devolucao(self, info: strawberry.Info, livro_id: strawberry.ID) -> JSON:
+        return await repassar_mutacao(setores, info, "biblioteca", REGISTRAR_DEVOLUCAO, {"livroId": livro_id})
+
+    @strawberry.mutation(description="RF06: altera um evento do calendário; exige Authorization: Bearer <token da secretaria>")
+    async def atualizar_evento(self, info: strawberry.Info, id: strawberry.ID, entrada: EventoEntrada) -> JSON:
+        variaveis = {"id": id, "entrada": {"titulo": entrada.titulo, "dataInicio": entrada.data_inicio, "dataFim": entrada.data_fim}}
+        return await repassar_mutacao(setores, info, "academico", ATUALIZAR_EVENTO, variaveis)
+
+
 @asynccontextmanager
 async def ciclo_de_vida(app: FastAPI):
+    consumidor = asyncio.create_task(consumir_eventos(RABBITMQ_URL, cache)) if RABBITMQ_URL else None
     yield
+    if consumidor is not None:
+        consumidor.cancel()
     await cliente_setores.fechar()
     await cliente_assistentes.fechar()
     await cache.fechar()
 
 
 app = FastAPI(title="Nexo Campus: gateway", lifespan=ciclo_de_vida)
-app.include_router(GraphQLRouter(strawberry.Schema(query=Query)), prefix="/graphql")
+app.include_router(GraphQLRouter(strawberry.Schema(query=Query, mutation=Mutation)), prefix="/graphql")
 
 
 @app.get("/health")

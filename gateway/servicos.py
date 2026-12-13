@@ -15,9 +15,11 @@ class ClienteGraphQL:
     def __init__(self, timeout_s: float, timeout_conexao_s: float = 2):
         self.http = httpx.AsyncClient(timeout=httpx.Timeout(timeout_s, connect=timeout_conexao_s))
 
-    async def executar(self, url: str, documento: str, variaveis: dict) -> dict:
+    async def executar(self, url: str, documento: str, variaveis: dict, cabecalhos: dict | None = None) -> dict:
         try:
-            resposta = await self.http.post(f"{url}/graphql", json={"query": documento, "variables": variaveis})
+            resposta = await self.http.post(
+                f"{url}/graphql", json={"query": documento, "variables": variaveis}, headers=cabecalhos
+            )
             resposta.raise_for_status()
         except httpx.HTTPError as erro:
             raise ServicoIndisponivel(type(erro).__name__) from erro
@@ -43,8 +45,8 @@ class Setores:
         self.cliente = cliente
         self.urls = urls
 
-    async def consultar(self, servico: str, documento: str, variaveis: dict) -> dict:
-        return await self.cliente.executar(self.urls[servico], documento, variaveis)
+    async def consultar(self, servico: str, documento: str, variaveis: dict, cabecalhos: dict | None = None) -> dict:
+        return await self.cliente.executar(self.urls[servico], documento, variaveis, cabecalhos)
 
 
 class Assistentes:

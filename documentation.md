@@ -295,10 +295,10 @@ type Query {
 }
 
 type Mutation {
-  "RF06, RNF03: exigem o cabeçalho Authorization: Bearer <token do setor>"
-  registrarEmprestimo(livroId: ID!): Livro!
-  registrarDevolucao(livroId: ID!): Livro!
-  atualizarEvento(id: ID!, entrada: EventoEntrada!): EventoAcademico!
+  "RF06, RNF03: exigem o cabeçalho Authorization: Bearer <token do setor>; o Gateway repassa ao setor dono do dado"
+  registrarEmprestimo(livroId: ID!): JSON!   # o Livro atualizado
+  registrarDevolucao(livroId: ID!): JSON!    # o Livro atualizado
+  atualizarEvento(id: ID!, entrada: EventoEntrada!): JSON!  # o EventoAcademico atualizado
 }
 
 enum ModoResposta {
@@ -630,7 +630,14 @@ sequenceDiagram
     G->>R: apaga as chaves "dados:biblioteca:*"
 ```
 
-> Se o RabbitMQ estiver fora do ar, a atualização no PostgreSQL **é feita mesmo assim** e a falha na publicação é registrada no log. O cache antigo expira sozinho pelo TTL (no máximo 5 min, RNF05).
+> Se o RabbitMQ estiver fora do ar, a atualização no PostgreSQL **é feita mesmo assim** e a falha na publicação é registrada no log (a publicação espera no máximo 2 s). O cache antigo expira sozinho pelo TTL (no máximo 5 min, RNF05).
+
+**Detalhes da implementação:**
+- **Troca (*exchange*) `nexo.eventos`, do tipo *topic*.** A chave de roteamento é `<serviço>.<tipo>` (ex.: `biblioteca.livro.atualizado`). Os serviços publicam sem saber quem consome (Pub/Sub).
+- **Cada Gateway cria a sua própria fila exclusiva**, ligada à troca com `#` (todos os eventos). Se houver várias bordas no futuro (ADR-014), cada uma recebe uma cópia do evento e limpa o seu cache.
+- **Reconexão:** se o RabbitMQ cair ou demorar a subir, o consumidor do Gateway tenta de novo a cada 5 s; o publicador dos serviços usa conexão robusta (reconecta sozinha).
+- **Medido em 13/12 (local):** do registro do empréstimo à limpeza do cache, **46 ms**.
+- **Concorrência na escrita:** o empréstimo é um único `UPDATE ... SET disponiveis = disponiveis - 1 WHERE id = $1 AND disponiveis > 0`, atômico no PostgreSQL. Em 5 empréstimos simultâneos do último exemplar, exatamente 1 teve sucesso. O `UPDATE` e o registro em `movimentacoes` ficam na mesma transação.
 
 ---
 
@@ -886,6 +893,6 @@ Todas as instâncias são **t3.micro**, com a AMI **Debian** (usuário SSH `admi
 | Sincronização com semáforo (SD 05) | `asyncio.Semaphore` no Assistente | ✅ |
 | Comunicação entre processos e sockets TCP (SD 06/08) | GraphQL/HTTP e AMQP sobre TCP entre máquinas | ⬜ |
 | Tolerância a falhas | Timeouts, resposta parcial, fallback de IA, circuit breaker, nova tentativa | ✅ |
-| EDA, Pub/Sub e Produtor-Consumidor (SD 02/05) | Serviços publicam no RabbitMQ; Gateway consome | ⬜ |
-| Cache e consistência (apresentação Redis) | Redis com TTL e invalidação por eventos; ADR-009 (CAP) | ✅ TTL (invalidação no bloco 8) |
+| EDA, Pub/Sub e Produtor-Consumidor (SD 02/05) | Serviços publicam no RabbitMQ; Gateway consome | ✅ |
+| Cache e consistência (apresentação Redis) | Redis com TTL e invalidação por eventos; ADR-009 (CAP) | ✅ |
 | Deploy distribuído (apresentação Deploy Moderno) | 5 EC2 + Docker Compose | ✅ (esqueleto) |

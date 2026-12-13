@@ -1,5 +1,6 @@
 # Serviço Acadêmico: calendário acadêmico e setores do campus, com API GraphQL.
 
+import logging
 import os
 from contextlib import asynccontextmanager
 from datetime import date
@@ -9,9 +10,22 @@ import strawberry
 from fastapi import FastAPI
 from strawberry.fastapi import GraphQLRouter
 
+from autorizacao import exigir_token_do_setor
+from eventos import criar_publicador
+
 SERVICO = "academico"
 INSTANCIA_ID = os.getenv("INSTANCIA_ID", "local")
 DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://nexo:nexo@localhost:5432/academico")
+
+ATUALIZAR_EVENTO = """
+    UPDATE eventos
+    SET titulo = COALESCE($2, titulo), data_inicio = COALESCE($3, data_inicio), data_fim = COALESCE($4, data_fim)
+    WHERE id = $1
+    RETURNING *
+"""
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+publicador = criar_publicador(os.getenv("RABBITMQ_URL"), SERVICO)
 
 banco: asyncpg.Pool | None = None
 
@@ -23,6 +37,13 @@ class EventoAcademico:
     tipo: str
     data_inicio: str
     data_fim: str
+
+
+@strawberry.input
+class EventoEntrada:
+    titulo: str | None = None
+    data_inicio: str | None = None
+    data_fim: str | None = None
 
 
 @strawberry.type
@@ -85,6 +106,22 @@ class Query:
         return [Setor(**dict(linha)) for linha in linhas]
 
 
+@strawberry.type
+class Mutation:
+    @strawberry.mutation(description="RF06: altera título e/ou datas de um evento (exige o token da secretaria)")
+    async def atualizar_evento(self, info: strawberry.Info, id: strawberry.ID, entrada: EventoEntrada) -> EventoAcademico:
+        exigir_token_do_setor(info)
+        valores = (entrada.titulo, ler_data(entrada.data_inicio, "dataInicio"), ler_data(entrada.data_fim, "dataFim"))
+        try:
+            linha = await banco.fetchrow(ATUALIZAR_EVENTO, int(id), *valores)
+        except asyncpg.CheckViolationError:
+            raise ValueError("a data de fim não pode ser anterior à data de início")
+        if linha is None:
+            raise ValueError(f"evento {id} não encontrado")
+        await publicador.publicar("evento.atualizado", {"eventoId": linha["id"]})
+        return para_evento(linha)
+
+
 @asynccontextmanager
 async def ciclo_de_vida(app: FastAPI):
     global banco
@@ -94,7 +131,7 @@ async def ciclo_de_vida(app: FastAPI):
 
 
 app = FastAPI(title=f"Nexo Campus: {SERVICO}", lifespan=ciclo_de_vida)
-app.include_router(GraphQLRouter(strawberry.Schema(query=Query)), prefix="/graphql")
+app.include_router(GraphQLRouter(strawberry.Schema(query=Query, mutation=Mutation)), prefix="/graphql")
 
 
 @app.get("/health")

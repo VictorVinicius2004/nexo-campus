@@ -1,4 +1,4 @@
-# Instância de borda (EC2-1): NGINX, Gateway e Redis. O RabbitMQ entra no bloco 8.
+# Instância de borda (EC2-1): NGINX, Gateway, Redis e RabbitMQ.
 services:
   nginx:
     image: nginx:1.29-alpine
@@ -20,6 +20,16 @@ services:
   gateway:
     build: ../../gateway
     env_file: .env
+    restart: unless-stopped
+
+  rabbitmq:
+    image: rabbitmq:4-alpine
+    ports:
+      - "5672:5672"
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USUARIO}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_SENHA}
+    mem_limit: 256m
     restart: unless-stopped
 
   redis:

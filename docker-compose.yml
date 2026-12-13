@@ -26,6 +26,7 @@ services:
       ACADEMICO_URL: http://academico:8000
       ASSISTENTE_URLS: http://assistente1:8000,http://assistente2:8000
       REDIS_URL: redis://redis:6379/0
+      RABBITMQ_URL: amqp://nexo:nexo@rabbitmq:5672/
     restart: unless-stopped
 
   redis:
@@ -33,11 +34,21 @@ services:
     command: redis-server --maxmemory 64mb --maxmemory-policy allkeys-lru --save "" --appendonly no
     restart: unless-stopped
 
+  rabbitmq:
+    image: rabbitmq:4-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: nexo
+      RABBITMQ_DEFAULT_PASS: nexo
+    mem_limit: 256m
+    restart: unless-stopped
+
   biblioteca:
     build: ./biblioteca
     environment:
       INSTANCIA_ID: biblioteca-local
       DATABASE_URL: postgresql://nexo:nexo@postgres-biblioteca:5432/biblioteca
+      RABBITMQ_URL: amqp://nexo:nexo@rabbitmq:5672/
+      TOKEN_SETOR: token-biblioteca-local
     depends_on:
       postgres-biblioteca:
         condition: service_healthy
@@ -63,6 +74,8 @@ services:
     environment:
       INSTANCIA_ID: academico-local
       DATABASE_URL: postgresql://nexo:nexo@postgres-academico:5432/academico
+      RABBITMQ_URL: amqp://nexo:nexo@rabbitmq:5672/
+      TOKEN_SETOR: token-secretaria-local
     depends_on:
       postgres-academico:
         condition: service_healthy

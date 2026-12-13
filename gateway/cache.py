@@ -30,6 +30,14 @@ class CacheRedis:
         except RedisError as erro:
             log.warning("cache indisponível na gravação (%s)", type(erro).__name__)
 
+    async def apagar_dados_do_servico(self, servico: str) -> int:
+        try:
+            chaves = [chave async for chave in self.redis.scan_iter(match=f"dados:{servico}:*")]
+            return await self.redis.delete(*chaves) if chaves else 0
+        except RedisError as erro:
+            log.warning("cache indisponível na invalidação (%s)", type(erro).__name__)
+            return 0
+
     async def fechar(self) -> None:
         await self.redis.aclose()
 
@@ -40,6 +48,9 @@ class SemCache:
 
     async def gravar(self, chave: str, valor, ttl_s: int) -> None:
         pass
+
+    async def apagar_dados_do_servico(self, servico: str) -> int:
+        return 0
 
     async def fechar(self) -> None:
         pass
