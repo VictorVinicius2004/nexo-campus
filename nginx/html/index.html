@@ -5,56 +5,216 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Nexo Campus</title>
   <style>
-    body { font-family: system-ui, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; color: #1f2933; }
-    h1 { margin-bottom: 0; }
-    .subtitulo { color: #616e7c; margin-top: .25rem; }
-    form { display: flex; gap: .5rem; flex-wrap: wrap; margin: 1rem 0; }
-    input, select, button { font: inherit; padding: .5rem .75rem; border: 1px solid #cbd2d9; border-radius: 6px; }
-    input[name="texto"] { flex: 1; min-width: 240px; }
-    button { background: #2f5fd0; color: white; border: none; cursor: pointer; }
-    button.secundario { background: #e4e7eb; color: #1f2933; }
-    section { border: 1px solid #e4e7eb; border-radius: 8px; padding: 1rem; margin: 1rem 0; }
-    .resposta { font-size: 1.1rem; }
-    .modo { display: inline-block; padding: .1rem .5rem; border-radius: 4px; background: #e4e7eb; font-size: .8rem; }
-    .aviso { color: #b44d12; }
-    .detalhes { color: #616e7c; font-size: .9rem; }
-    pre { background: #f5f7fa; padding: .75rem; border-radius: 6px; overflow-x: auto; font-size: .85rem; }
-    [hidden] { display: none; }
+    :root {
+      --fundo: #f4f6fb; --cartao: #ffffff; --borda: #e3e8f0; --texto: #1c2434; --suave: #64708a;
+      --primaria: #2557d6; --primaria-escura: #1b44ad; --primaria-clara: #e8eefc;
+      --ok: #1f9d63; --falha: #d64545; --alerta: #b7600f; --alerta-fundo: #fff4e5;
+      --raio: 14px; --sombra: 0 1px 2px rgba(20, 30, 60, .06), 0 4px 16px rgba(20, 30, 60, .06);
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--fundo); color: var(--texto); display: flex; flex-direction: column; }
+    button, input, select { font: inherit; }
+    [hidden] { display: none !important; }
+
+    /* Cabeçalho */
+    header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .75rem 1.5rem; background: var(--cartao); border-bottom: 1px solid var(--borda); flex-wrap: wrap; }
+    .marca { display: flex; align-items: center; gap: .6rem; font-weight: 700; font-size: 1.15rem; }
+    .marca-icone { width: 34px; height: 34px; border-radius: 10px; background: linear-gradient(135deg, var(--primaria), #6c8ff0); color: white; display: grid; place-items: center; font-size: 1rem; }
+    .marca small { display: block; font-weight: 400; font-size: .75rem; color: var(--suave); }
+    .estado { display: flex; gap: .4rem; flex-wrap: wrap; }
+    .estado span { display: inline-flex; align-items: center; gap: .35rem; font-size: .75rem; color: var(--suave); background: var(--fundo); border: 1px solid var(--borda); border-radius: 999px; padding: .2rem .6rem; }
+    .estado span::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #b8c0cc; }
+    .estado span.ok::before { background: var(--ok); }
+    .estado span.falha::before { background: var(--falha); }
+
+    /* Estrutura */
+    .corpo { flex: 1; display: flex; min-height: 0; }
+    aside { width: 290px; flex-shrink: 0; overflow-y: auto; padding: 1.25rem 1rem; border-right: 1px solid var(--borda); background: var(--cartao); }
+    main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+    .conversa { flex: 1; overflow-y: auto; padding: 1.5rem 1rem 1rem; }
+    .coluna { max-width: 780px; margin: 0 auto; }
+
+    /* Árvore do que dá para perguntar */
+    aside h2 { font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--suave); margin: 0 0 .75rem; }
+    aside p.dica { font-size: .8rem; color: var(--suave); margin: 0 0 1rem; }
+    .arvore details { margin: .15rem 0; }
+    .arvore summary { cursor: pointer; list-style: none; padding: .4rem .5rem; border-radius: 8px; font-weight: 600; font-size: .92rem; display: flex; align-items: center; gap: .4rem; }
+    .arvore summary::-webkit-details-marker { display: none; }
+    .arvore summary::before { content: "▸"; color: var(--suave); font-size: .75rem; transition: transform .15s; }
+    .arvore details[open] > summary::before { transform: rotate(90deg); }
+    .arvore summary:hover { background: var(--fundo); }
+    .arvore details details summary { font-weight: 500; font-size: .88rem; }
+    .arvore .filhos { margin-left: .9rem; padding-left: .5rem; border-left: 1px solid var(--borda); }
+    .arvore button.folha { display: block; width: 100%; text-align: left; background: none; border: 0; padding: .35rem .5rem; border-radius: 8px; font-size: .85rem; color: var(--texto); cursor: pointer; }
+    .arvore button.folha:hover { background: var(--primaria-clara); color: var(--primaria-escura); }
+
+    /* Boas-vindas */
+    .boas-vindas { text-align: center; padding: 8vh 1rem 2rem; }
+    .boas-vindas h1 { font-size: 2rem; margin: 0 0 .5rem; }
+    .boas-vindas p { color: var(--suave); margin: 0 auto 1.5rem; max-width: 520px; line-height: 1.5; }
+    .sugestoes { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem; }
+    .sugestoes button { background: var(--cartao); border: 1px solid var(--borda); border-radius: 999px; padding: .5rem .9rem; font-size: .88rem; cursor: pointer; box-shadow: var(--sombra); }
+    .sugestoes button:hover { border-color: var(--primaria); color: var(--primaria); }
+
+    /* Mensagens */
+    .mensagem { margin: 0 0 1.25rem; display: flex; }
+    .mensagem.usuario { justify-content: flex-end; }
+    .balao { background: var(--primaria); color: white; padding: .65rem 1rem; border-radius: var(--raio) var(--raio) 4px var(--raio); max-width: 80%; line-height: 1.45; }
+    .cartao { background: var(--cartao); border: 1px solid var(--borda); border-radius: 4px var(--raio) var(--raio) var(--raio); padding: 1rem 1.1rem; box-shadow: var(--sombra); width: 100%; }
+    .cartao .texto { line-height: 1.55; white-space: pre-wrap; margin: .5rem 0; }
+    .selos { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; }
+    .selo { font-size: .72rem; font-weight: 600; padding: .15rem .55rem; border-radius: 999px; background: var(--fundo); color: var(--suave); border: 1px solid var(--borda); }
+    .selo.ia { background: var(--primaria-clara); color: var(--primaria-escura); border-color: transparent; }
+    .selo.crus, .selo.manual { background: var(--alerta-fundo); color: var(--alerta); border-color: transparent; }
+    .aviso { background: var(--alerta-fundo); color: var(--alerta); padding: .5rem .75rem; border-radius: 8px; font-size: .88rem; margin: .5rem 0; }
+    .erro { color: var(--falha); }
+    .rodape-cartao { margin-top: .75rem; padding-top: .6rem; border-top: 1px dashed var(--borda); font-size: .78rem; color: var(--suave); display: grid; gap: .35rem; }
+    .rodape-cartao .linha { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; }
+    .rodape-cartao b { font-weight: 600; color: var(--texto); margin-right: .15rem; }
+    .fonte.falhou { color: var(--falha); border-color: #f3c4c4; }
+    .carregando { display: inline-flex; gap: .3rem; padding: .5rem 0; }
+    .carregando i { width: 8px; height: 8px; border-radius: 50%; background: var(--primaria); opacity: .3; animation: pulso 1s infinite; }
+    .carregando i:nth-child(2) { animation-delay: .15s; } .carregando i:nth-child(3) { animation-delay: .3s; }
+    @keyframes pulso { 50% { opacity: 1; } }
+    details.dados { margin-top: .6rem; }
+    details.dados summary { cursor: pointer; font-size: .82rem; color: var(--primaria); font-weight: 600; }
+    .tabela-rolagem { overflow-x: auto; margin-top: .5rem; }
+    table { border-collapse: collapse; width: 100%; font-size: .8rem; }
+    th, td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid var(--borda); vertical-align: top; }
+    th { background: var(--fundo); font-weight: 600; color: var(--suave); white-space: nowrap; }
+    .consulta-titulo { font-size: .8rem; font-weight: 600; margin-top: .75rem; }
+    .opcoes { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .5rem; }
+    .opcoes button { background: var(--primaria-clara); color: var(--primaria-escura); border: 0; border-radius: 8px; padding: .4rem .7rem; font-size: .82rem; cursor: pointer; }
+
+    /* Caixa de pergunta, embaixo e centralizada */
+    .compositor { padding: .75rem 1rem 1rem; background: linear-gradient(to top, var(--fundo) 70%, transparent); }
+    .alternador { display: inline-flex; background: var(--cartao); border: 1px solid var(--borda); border-radius: 999px; padding: 3px; margin-bottom: .5rem; }
+    .alternador button { border: 0; background: none; padding: .3rem .85rem; border-radius: 999px; font-size: .8rem; color: var(--suave); cursor: pointer; }
+    .alternador button.ativo { background: var(--primaria); color: white; }
+    form.caixa { display: flex; gap: .5rem; align-items: center; background: var(--cartao); border: 1px solid var(--borda); border-radius: 18px; padding: .45rem .45rem .45rem 1rem; box-shadow: var(--sombra); flex-wrap: wrap; }
+    form.caixa:focus-within { border-color: var(--primaria); }
+    form.caixa input, form.caixa select { flex: 1; min-width: 160px; border: 0; outline: none; background: none; padding: .45rem 0; }
+    form.caixa select { flex: 0 1 auto; max-width: 45%; border: 1px solid var(--borda); border-radius: 8px; padding: .4rem .5rem; }
+    form.caixa .param { border-bottom: 1px solid var(--borda); }
+    form.caixa button { background: var(--primaria); color: white; border: 0; border-radius: 12px; padding: .6rem 1.1rem; cursor: pointer; font-weight: 600; }
+    form.caixa button:hover { background: var(--primaria-escura); }
+    form.caixa button:disabled { opacity: .5; cursor: wait; }
+    footer { text-align: center; font-size: .72rem; color: var(--suave); margin-top: .5rem; }
+    footer a { color: inherit; }
+
+    @media (max-width: 860px) {
+      .corpo { flex-direction: column; }
+      aside { width: auto; max-height: 38vh; border-right: 0; border-bottom: 1px solid var(--borda); }
+      .boas-vindas { padding-top: 2rem; }
+    }
   </style>
 </head>
 <body>
-  <h1>Nexo Campus</h1>
-  <p class="subtitulo">Pergunte sobre a biblioteca, o calendário acadêmico e os setores do campus.</p>
+  <header>
+    <div class="marca">
+      <div class="marca-icone">N</div>
+      <div>Nexo Campus<small>Biblioteca, calendário e setores num só lugar</small></div>
+    </div>
+    <div class="estado" id="estado" title="Estado dos serviços (atualizado a cada 30 s)"></div>
+  </header>
 
-  <form id="form-pergunta">
-    <input name="texto" placeholder="Ex.: Que horas a biblioteca fecha na sexta?" required>
-    <button>Perguntar</button>
-    <button type="button" class="secundario" id="abrir-modo-cru">Consultar sem IA</button>
-  </form>
+  <div class="corpo">
+    <aside>
+      <h2>O que você pode perguntar</h2>
+      <p class="dica">Clique num item para perguntar. No modo "Sem IA", o item faz a consulta direto no sistema do setor.</p>
+      <nav class="arvore" id="arvore"></nav>
+    </aside>
 
-  <section id="resultado" hidden>
-    <span class="modo" id="modo"></span>
-    <p class="resposta" id="texto"></p>
-    <p class="aviso" id="indisponiveis"></p>
-    <p class="detalhes" id="fontes"></p>
-    <p class="detalhes" id="uso-da-ia"></p>
-    <details id="dados-detalhes" hidden><summary>Dados das consultas</summary><pre id="dados"></pre></details>
-  </section>
+    <main>
+      <div class="conversa" id="conversa">
+        <div class="coluna" id="mensagens">
+          <section class="boas-vindas" id="boas-vindas">
+            <h1>Olá! O que você quer saber?</h1>
+            <p>Pergunte em linguagem natural. A resposta vem dos sistemas da biblioteca e da secretaria acadêmica, com as fontes consultadas.</p>
+            <div class="sugestoes" id="sugestoes"></div>
+          </section>
+        </div>
+      </div>
 
-  <section id="modo-cru" hidden>
-    <h3>Consultar sem IA</h3>
-    <form id="form-consulta">
-      <select name="consulta" id="consulta"></select>
-      <span id="parametros"></span>
-      <button>Consultar</button>
-    </form>
-  </section>
+      <div class="compositor">
+        <div class="coluna">
+          <div class="alternador" role="tablist">
+            <button type="button" class="ativo" id="modo-ia">Perguntar à IA</button>
+            <button type="button" id="modo-sem-ia">Sem IA</button>
+          </div>
+          <form class="caixa" id="form-pergunta">
+            <input name="texto" placeholder="Ex.: Se eu pegar o livro do Tanenbaum hoje, devolvo antes das férias?" autocomplete="off" required>
+            <button>Perguntar</button>
+          </form>
+          <form class="caixa" id="form-consulta" hidden>
+            <select id="consulta"></select>
+            <span id="parametros" style="display:contents"></span>
+            <button>Consultar</button>
+          </form>
+          <footer>Projeto acadêmico, não oficial · Dados fictícios · Trabalho final de Sistemas Distribuídos · <a href="/graphql" target="_blank">API GraphQL</a></footer>
+        </div>
+      </div>
+    </main>
+  </div>
 
   <script>
-    const ROTULOS_DO_MODO = { IA: "Respondido pela IA", DADOS_CRUS: "Dados sem redação", ESCOLHA_MANUAL: "Escolha uma consulta" };
-    const CAMPOS_DA_CONSULTA = "id servico parametros ok erro dados";
-    let catalogo = [];
+    const ROTULOS_DO_MODO = { IA: ["Resposta da IA", "ia"], DADOS_CRUS: ["Dados sem redação", "crus"], ESCOLHA_MANUAL: ["Escolha uma consulta", "manual"] };
+    const NOMES_DOS_SERVICOS = { biblioteca: "Biblioteca", academico: "Acadêmico", assistente1: "Assistente 1", assistente2: "Assistente 2" };
+    const CAMPOS_DA_CONSULTA = "id servico parametros origem ok dados erro";
 
+    const hoje = new Date();
+    const dataISO = data => new Date(data.getTime() - data.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    const inicioDoMes = dataISO(new Date(hoje.getFullYear(), hoje.getMonth(), 1));
+    const fimDoMes = dataISO(new Date(hoje.getFullYear(), hoje.getMonth() + 1, 0));
+
+    // Cada folha tem a pergunta (modo IA) e as consultas equivalentes do catálogo (modo sem IA).
+    const ARVORE = [
+      { titulo: "📚 Biblioteca", filhos: [
+        { titulo: "Funcionamento", filhos: [
+          { titulo: "Horários da semana", pergunta: "Quais são os horários da biblioteca?", consultas: [["infoBiblioteca"]] },
+          { titulo: "Abre no sábado?", pergunta: "A biblioteca abre no sábado? Em que horário?", consultas: [["infoBiblioteca"]] },
+        ]},
+        { titulo: "Empréstimos", filhos: [
+          { titulo: "Prazo, limite e multa", pergunta: "Quais são as regras de empréstimo: prazo, limite de livros e multa?", consultas: [["infoBiblioteca"]] },
+          { titulo: "Até quando fico com um livro?", pergunta: "Se eu pegar um livro hoje, até quando tenho que devolver?", consultas: [["infoBiblioteca"]] },
+        ]},
+        { titulo: "Livros", filhos: [
+          { titulo: "Todo o acervo", pergunta: "Que livros estão disponíveis?", consultas: [["buscarLivros"]] },
+          { titulo: "Por autor: Tanenbaum", pergunta: "O livro de Sistemas Distribuídos do Tanenbaum está disponível?", consultas: [["buscarLivros", { termo: "Tanenbaum" }]] },
+          { titulo: "Por assunto: redes", pergunta: "Tem livros sobre redes de computadores disponíveis?", consultas: [["buscarLivros", { termo: "redes" }]] },
+          { titulo: "Esgotados no momento", pergunta: "Quais livros estão sem exemplares disponíveis agora?", consultas: [["buscarLivros"]] },
+        ]},
+      ]},
+      { titulo: "📅 Calendário acadêmico", filhos: [
+        { titulo: "Semestre", filhos: [
+          { titulo: "Quando termina o semestre?", pergunta: "Quando termina o semestre?", consultas: [["calendario", { termo: "semestre" }]] },
+          { titulo: "Exames finais", pergunta: "Quando são os exames finais?", consultas: [["calendario", { termo: "exames" }]] },
+        ]},
+        { titulo: "Feriados e férias", filhos: [
+          { titulo: "Próximos feriados", pergunta: "Quais são os próximos feriados?", consultas: [["calendario", { termo: "feriado", desde: dataISO(hoje) }]] },
+          { titulo: "Recesso de fim de ano", pergunta: "Quando começa e quando termina o recesso de fim de ano?", consultas: [["calendario", { termo: "recesso" }]] },
+        ]},
+        { titulo: "O que acontece este mês?", pergunta: "O que acontece no calendário acadêmico este mês?", consultas: [["calendario", { desde: inicioDoMes, ate: fimDoMes }]] },
+      ]},
+      { titulo: "🏛️ Setores do campus", filhos: [
+        { titulo: "Todos os setores", pergunta: "Quais setores existem no campus e onde ficam?", consultas: [["setores"]] },
+        { titulo: "Estágio", pergunta: "Com quem eu falo sobre estágio?", consultas: [["setores", { termo: "estágio" }]] },
+        { titulo: "Secretaria", pergunta: "Qual o horário de atendimento da secretaria?", consultas: [["setores", { termo: "secretaria" }]] },
+      ]},
+      { titulo: "🔗 Juntando setores", filhos: [
+        { titulo: "Livro + férias", pergunta: "Se eu pegar o livro do Tanenbaum hoje, consigo devolver antes do recesso?",
+          consultas: [["buscarLivros", { termo: "Tanenbaum" }], ["infoBiblioteca"], ["calendario", { termo: "recesso" }]] },
+        { titulo: "Provas + biblioteca no sábado", pergunta: "Quando são os exames finais e a biblioteca abre no sábado para estudar?",
+          consultas: [["calendario", { termo: "exames" }], ["infoBiblioteca"]] },
+      ]},
+    ];
+    const SUGESTOES = [ARVORE[3].filhos[0], ARVORE[0].filhos[2].filhos[1], ARVORE[1].filhos[1].filhos[1], ARVORE[2].filhos[1]];
+
+    let catalogo = [];
+    let modoSemIa = false;
+
+    // ---------- Comunicação com o Gateway ----------
     async function graphql(query, variables = {}) {
       const resposta = await fetch("/graphql", {
         method: "POST",
@@ -67,69 +227,180 @@
     }
 
     async function perguntar(texto) {
-      mostrarCarregando();
-      const { perguntar } = await graphql(`query($texto: String!) {
-        perguntar(texto: $texto) {
-          modo texto servicosIndisponiveis
-          consultasExecutadas { ${CAMPOS_DA_CONSULTA} }
-          usoDaIa { etapa provedor instancia }
-        }
-      }`, { texto });
-      mostrarResultado(perguntar.modo, perguntar.texto, perguntar.consultasExecutadas, perguntar.servicosIndisponiveis, perguntar.usoDaIa);
-      if (perguntar.modo === "ESCOLHA_MANUAL") abrirModoCru();
-    }
-
-    async function consultar(id, parametros) {
-      mostrarCarregando();
-      const { consultar } = await graphql(`query($consultas: [ConsultaEntrada!]!) {
-        consultar(consultas: $consultas) { servicosIndisponiveis consultasExecutadas { ${CAMPOS_DA_CONSULTA} } }
-      }`, { consultas: [{ id, parametros }] });
-      mostrarResultado("DADOS_CRUS", "", consultar.consultasExecutadas, consultar.servicosIndisponiveis, []);
-    }
-
-    function mostrarCarregando() {
-      mostrarResultado(null, "Consultando...", [], [], []);
-    }
-
-    function mostrarResultado(modo, texto, consultas, indisponiveis, usoDaIa) {
-      document.getElementById("resultado").hidden = false;
-      document.getElementById("modo").hidden = !modo;
-      document.getElementById("modo").textContent = ROTULOS_DO_MODO[modo] || "";
-      document.getElementById("texto").textContent = texto || "";
-      document.getElementById("indisponiveis").textContent = indisponiveis.length
-        ? `Indisponível no momento: ${indisponiveis.join(", ")}. A resposta pode estar incompleta.` : "";
-      document.getElementById("fontes").textContent = consultas.length
-        ? `Fontes: ${consultas.map(c => `${c.id} (${c.servico})${c.ok ? "" : " — falhou"}`).join(", ")}` : "";
-      document.getElementById("uso-da-ia").textContent = usoDaIa.length
-        ? `IA: ${usoDaIa.map(u => `${u.etapa} por ${u.provedor} na instância ${u.instancia}`).join("; ")}` : "";
-      document.getElementById("dados-detalhes").hidden = !consultas.length;
-      document.getElementById("dados").textContent = JSON.stringify(consultas.map(c => c.dados ?? c.erro), null, 2);
-    }
-
-    function mostrarErro(erro) {
-      mostrarResultado(null, `Erro: ${erro.message}`, [], [], []);
-    }
-
-    async function abrirModoCru() {
-      if (!catalogo.length) {
-        catalogo = (await graphql("{ catalogo { id servico descricao parametros { nome descricao obrigatorio } } }")).catalogo;
-        const select = document.getElementById("consulta");
-        catalogo.forEach(c => select.add(new Option(`${c.descricao} (${c.servico})`, c.id)));
-        mostrarCamposDeParametros();
+      const cartao = iniciarTroca(texto);
+      const inicio = performance.now();
+      try {
+        const { perguntar: r } = await graphql(`query($texto: String!) {
+          perguntar(texto: $texto) {
+            modo texto servicosIndisponiveis
+            consultasExecutadas { ${CAMPOS_DA_CONSULTA} }
+            usoDaIa { etapa provedor instancia }
+            sugestoes { id servico descricao }
+          }
+        }`, { texto });
+        mostrarResposta(cartao, { ...r, tempo: performance.now() - inicio });
+      } catch (erro) {
+        mostrarErro(cartao, erro);
       }
-      document.getElementById("modo-cru").hidden = false;
+    }
+
+    async function consultar(consultas, rotulo) {
+      const cartao = iniciarTroca(rotulo);
+      const inicio = performance.now();
+      try {
+        const { consultar: r } = await graphql(`query($consultas: [ConsultaEntrada!]!) {
+          consultar(consultas: $consultas) { servicosIndisponiveis consultasExecutadas { ${CAMPOS_DA_CONSULTA} } }
+        }`, { consultas });
+        mostrarResposta(cartao, { modo: "SEM_IA", texto: "", usoDaIa: [], sugestoes: [], ...r, tempo: performance.now() - inicio });
+      } catch (erro) {
+        mostrarErro(cartao, erro);
+      }
+    }
+
+    async function atualizarEstado() {
+      const painel = document.getElementById("estado");
+      try {
+        const { servicos } = await (await fetch("/api/status")).json();
+        painel.replaceChildren(...Object.entries(servicos).map(([nome, saude]) =>
+          el("span", { className: saude.ok ? "ok" : "falha", title: saude.ok ? "no ar" : `fora do ar (${saude.erro})` }, NOMES_DOS_SERVICOS[nome] || nome)));
+      } catch {
+        painel.replaceChildren(el("span", { className: "falha" }, "Gateway fora do ar"));
+      }
+    }
+
+    // ---------- Montagem da tela (sempre com textContent: dados nunca viram HTML) ----------
+    function el(tag, propriedades = {}, ...filhos) {
+      const elemento = Object.assign(document.createElement(tag), propriedades);
+      elemento.append(...filhos.flat(Infinity).filter(f => f !== null && f !== undefined));
+      return elemento;
+    }
+
+    function iniciarTroca(textoDoUsuario) {
+      document.getElementById("boas-vindas").hidden = true;
+      const mensagens = document.getElementById("mensagens");
+      const cartao = el("div", { className: "cartao" }, el("div", { className: "carregando" }, el("i"), el("i"), el("i")));
+      mensagens.append(
+        el("div", { className: "mensagem usuario" }, el("div", { className: "balao" }, textoDoUsuario)),
+        el("div", { className: "mensagem" }, cartao),
+      );
+      rolarParaOFim();
+      return cartao;
+    }
+
+    function mostrarResposta(cartao, r) {
+      const [rotulo, classe] = ROTULOS_DO_MODO[r.modo] || ["Consulta direta, sem IA", ""];
+      cartao.replaceChildren(...[
+        el("div", { className: "selos" },
+          el("span", { className: `selo ${classe}` }, rotulo),
+          el("span", { className: "selo", title: "tempo total da resposta" }, `⏱ ${formatarTempo(r.tempo)}`)),
+        r.texto ? el("p", { className: "texto" }, r.texto) : null,
+        r.servicosIndisponiveis.length
+          ? el("div", { className: "aviso" }, `⚠ Fora do ar agora: ${r.servicosIndisponiveis.map(s => NOMES_DOS_SERVICOS[s] || s).join(", ")}. A resposta pode estar incompleta.`)
+          : null,
+        r.sugestoes.length ? opcoesDoCatalogo(r.sugestoes) : null,
+        rodapeComFontes(r),
+        r.consultasExecutadas.length ? dadosDasConsultas(r.consultasExecutadas, r.modo !== "IA") : null,
+      ].filter(Boolean));
+      rolarParaOFim();
+    }
+
+    function mostrarErro(cartao, erro) {
+      cartao.replaceChildren(el("p", { className: "texto erro" }, `Não foi possível concluir: ${erro.message}`));
+    }
+
+    function rodapeComFontes(r) {
+      const linhas = [];
+      if (r.consultasExecutadas.length) {
+        linhas.push(el("div", { className: "linha" }, el("b", {}, "Fontes:"),
+          r.consultasExecutadas.map(c => el("span", { className: `selo fonte ${c.ok ? "" : "falhou"}`,
+            title: c.ok ? `parâmetros: ${JSON.stringify(c.parametros)}` : c.erro },
+            `${c.id} · ${NOMES_DOS_SERVICOS[c.servico] || c.servico} · ${c.ok ? (c.origem === "cache" ? "cache" : "ao vivo") : "falhou"}`))));
+      }
+      if (r.usoDaIa.length) {
+        linhas.push(el("div", { className: "linha" }, el("b", {}, "IA:"),
+          r.usoDaIa.map(u => el("span", { className: "selo" }, `${u.etapa} · ${u.provedor} @ ${u.instancia}`))));
+      }
+      return linhas.length ? el("div", { className: "rodape-cartao" }, linhas) : null;
+    }
+
+    function opcoesDoCatalogo(sugestoes) {
+      return el("div", { className: "opcoes" }, sugestoes.map(s =>
+        el("button", { type: "button", onclick: () => consultar([{ id: s.id, parametros: {} }], s.descricao) }, s.descricao)));
+    }
+
+    function dadosDasConsultas(consultas, aberto) {
+      return el("details", { className: "dados", open: aberto },
+        el("summary", {}, "Ver os dados consultados"),
+        consultas.map(c => [
+          el("div", { className: "consulta-titulo" }, `${c.id} (${NOMES_DOS_SERVICOS[c.servico] || c.servico})`),
+          c.ok ? el("div", { className: "tabela-rolagem" }, tabela(c.dados)) : el("p", { className: "erro" }, c.erro),
+        ]));
+    }
+
+    function tabela(dados) {
+      if (Array.isArray(dados)) {
+        if (!dados.length) return el("p", {}, "Nenhum resultado.");
+        if (typeof dados[0] !== "object") return el("p", {}, dados.join(", "));
+        const colunas = Object.keys(dados[0]);
+        return el("table", {},
+          el("thead", {}, el("tr", {}, colunas.map(c => el("th", {}, c)))),
+          el("tbody", {}, dados.map(linha => el("tr", {}, colunas.map(c => el("td", {}, celula(linha[c])))))));
+      }
+      if (dados && typeof dados === "object") {
+        return el("table", {}, el("tbody", {}, Object.entries(dados).map(([chave, valor]) =>
+          el("tr", {}, el("th", {}, chave), el("td", {}, celula(valor))))));
+      }
+      return el("p", {}, String(dados));
+    }
+
+    function celula(valor) {
+      return valor !== null && typeof valor === "object" ? tabela(valor) : String(valor ?? "—");
+    }
+
+    function formatarTempo(ms) {
+      return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`;
+    }
+
+    function rolarParaOFim() {
+      const conversa = document.getElementById("conversa");
+      conversa.scrollTop = conversa.scrollHeight;
+    }
+
+    // ---------- Árvore, sugestões e modo sem IA ----------
+    function montarArvore(nos) {
+      return nos.map(no => no.filhos
+        ? el("details", {}, el("summary", {}, no.titulo), el("div", { className: "filhos" }, montarArvore(no.filhos)))
+        : el("button", { type: "button", className: "folha", onclick: () => usarItem(no) }, no.titulo));
+    }
+
+    function usarItem(item) {
+      if (modoSemIa) {
+        consultar(item.consultas.map(([id, parametros]) => ({ id, parametros: parametros || {} })), `${item.titulo} (sem IA)`);
+      } else {
+        perguntar(item.pergunta);
+      }
+    }
+
+    function trocarModo(semIa) {
+      modoSemIa = semIa;
+      document.getElementById("modo-ia").classList.toggle("ativo", !semIa);
+      document.getElementById("modo-sem-ia").classList.toggle("ativo", semIa);
+      document.getElementById("form-pergunta").hidden = semIa;
+      document.getElementById("form-consulta").hidden = !semIa;
+      if (semIa) carregarCatalogo().catch(() => {});
+    }
+
+    async function carregarCatalogo() {
+      if (catalogo.length) return;
+      catalogo = (await graphql("{ catalogo { id servico descricao parametros { nome descricao obrigatorio } } }")).catalogo;
+      document.getElementById("consulta").replaceChildren(...catalogo.map(c => new Option(c.descricao.split(";")[0], c.id)));
+      mostrarCamposDeParametros();
     }
 
     function mostrarCamposDeParametros() {
       const consulta = catalogo.find(c => c.id === document.getElementById("consulta").value);
-      const campos = document.getElementById("parametros");
-      campos.replaceChildren(...consulta.parametros.map(p => {
-        const campo = document.createElement("input");
-        campo.name = p.nome;
-        campo.placeholder = p.descricao;
-        campo.required = p.obrigatorio;
-        return campo;
-      }));
+      document.getElementById("parametros").replaceChildren(...consulta.parametros.map(p =>
+        el("input", { name: p.nome, placeholder: `${p.nome}: ${p.descricao}`, required: p.obrigatorio, className: "param" })));
     }
 
     function parametrosPreenchidos() {
@@ -137,16 +408,28 @@
       return Object.fromEntries(campos.map(campo => [campo.name, campo.value.trim()]));
     }
 
+    // ---------- Eventos ----------
+    document.getElementById("arvore").append(...montarArvore(ARVORE));
+    document.getElementById("sugestoes").append(...SUGESTOES.map(item =>
+      el("button", { type: "button", onclick: () => usarItem(item) }, item.pergunta)));
+
     document.getElementById("form-pergunta").addEventListener("submit", evento => {
       evento.preventDefault();
-      perguntar(evento.target.texto.value).catch(mostrarErro);
+      const campo = evento.target.texto;
+      perguntar(campo.value.trim());
+      campo.value = "";
     });
-    document.getElementById("abrir-modo-cru").addEventListener("click", () => abrirModoCru().catch(mostrarErro));
-    document.getElementById("consulta").addEventListener("change", mostrarCamposDeParametros);
     document.getElementById("form-consulta").addEventListener("submit", evento => {
       evento.preventDefault();
-      consultar(document.getElementById("consulta").value, parametrosPreenchidos()).catch(mostrarErro);
+      const select = document.getElementById("consulta");
+      consultar([{ id: select.value, parametros: parametrosPreenchidos() }], `${select.selectedOptions[0].text} (sem IA)`);
     });
+    document.getElementById("consulta").addEventListener("change", mostrarCamposDeParametros);
+    document.getElementById("modo-ia").addEventListener("click", () => trocarModo(false));
+    document.getElementById("modo-sem-ia").addEventListener("click", () => trocarModo(true));
+
+    atualizarEstado();
+    setInterval(atualizarEstado, 30000);
   </script>
 </body>
 </html>

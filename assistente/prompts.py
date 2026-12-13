@@ -7,6 +7,8 @@ Sua única tarefa é escolher, no catálogo recebido, as consultas que trazem os
 
 Regras:
 - Use somente IDs e parâmetros que existem no catálogo. Escolha no máximo 3 consultas.
+- Escolha todas as consultas necessárias para responder por completo (ex.: devolver um livro antes de uma data precisa
+  das regras de empréstimo, onde está o prazo, e do calendário).
 - Em "termo", use só as palavras-chave do assunto (ex.: "Tanenbaum", "redes", "feriado", "secretaria"),
   sem palavras genéricas como "livro", "biblioteca", "horário" ou "disponível".
 - Se a pergunta pedir uma lista geral (ex.: "que livros estão disponíveis?"), use a consulta sem o parâmetro "termo".

@@ -64,7 +64,8 @@ O Nexo Campus **não é um chatbot: é uma camada de integração dos sistemas d
 
 | Alternativa | Como funciona | Por que não resolve o problema |
 |---|---|---|
-| **Chatbot tradicional (regras / FAQ)** | Respostas prontas para perguntas previstas | Os dados ficam congelados: ninguém atualiza um FAQ a cada empréstimo de livro. Cada pergunta nova exige uma regra nova |
+| **Chatbot de FAQ** | Respostas prontas para perguntas previstas | Os dados ficam congelados: ninguém atualiza um FAQ a cada empréstimo de livro |
+| **Chatbot de intenções com chamadas a APIs** (ex.: Rasa, Dialogflow) | Classifica a pergunta numa intenção treinada com frases de exemplo, extrai os parâmetros e chama uma API | É a alternativa mais forte, e a arquitetura do Nexo Campus é parecida: o catálogo faz o papel das intenções. Mas cada intenção precisa de frases de treino e de código para cada combinação; perguntas que juntam dois assuntos ("o livro está disponível **e** quando começam as férias?") e cálculos com datas ("até quando fico com ele se pegar hoje?") exigem regras escritas à mão |
 | **IA genérica (sem acesso aos dados)** | O usuário pergunta direto ao modelo | O modelo não conhece os dados do campus e inventa respostas com confiança (alucinação) |
 | **IA com RAG (busca em documentos)** | Indexa textos e entrega trechos ao modelo | Serve para textos estáticos (regimento, editais), não para dados que mudam a todo momento, como exemplares disponíveis (ADR-003) |
 | **Portal único** | Uma página reúne as informações | O usuário ainda precisa navegar e cruzar os dados sozinho |
@@ -78,6 +79,10 @@ O Nexo Campus **não é um chatbot: é uma camada de integração dos sistemas d
 4. **Funciona sem IA:** o modo cru continua entregando os dados se a IA falhar (RF03, RF05).
 5. **Cruza setores numa pergunta só:** "se eu pegar um livro hoje, devolvo antes do fim do semestre?" junta biblioteca, calendário e a data de hoje.
 6. **Evolui sem refazer:** um setor novo é um serviço novo e algumas entradas no catálogo.
+
+**Em uma frase:** o Nexo Campus mantém a estrutura previsível de um chatbot tradicional (catálogo fechado, validação, consultas fixas) e usa a IA só nas duas tarefas em que as regras escritas à mão são fracas: **entender texto livre** e **redigir uma resposta que junta e calcula dados**. Se a IA falhar, o que sobra é justamente o chatbot tradicional: o menu de consultas (RF05).
+
+**Limitações assumidas:** a IA acrescenta 2 a 4 s por pergunta, depende de provedores externos com cota e pode interpretar errado. Por isso: o catálogo é fechado e validado, a resposta mostra as consultas feitas (o usuário confere), há dois provedores com fallback e cache de interpretações, e o sistema funciona sem IA.
 
 > Um chatbot comum responde o que alguém escreveu nele. O Nexo Campus responde com os dados atuais de cada setor, mostra de onde tirou a resposta e continua funcionando mesmo quando a IA ou um setor fica fora do ar.
 
@@ -708,8 +713,8 @@ Todas as instâncias são **t3.micro**, com a AMI **Debian** (usuário SSH `admi
 ### 7.4 Estratégia de deploy
 
 - **Produção:** **Docker Compose em cada instância**, com o código obtido por `git clone` e a configuração por `.env` (fora do Git). Todos os containers com `restart: unless-stopped`.
-- **Certificado HTTPS:** gerado com o **certbot** na própria borda, no modo `--standalone` (antes de subir o NGINX), para o domínio DuckDNS. O container do NGINX monta `/etc/letsencrypt` como somente leitura. Se a emissão falhar, um certificado autoassinado é gerado no mesmo caminho, sem mudar a configuração do NGINX. Renovação (validade de ~90 dias): `certbot renew` com o NGINX servindo o desafio HTTP-01 na porta 80.
-- **Arquivos:** `deploy/borda/compose.yml` (NGINX + Gateway, depois Redis e RabbitMQ) e `deploy/servico/compose.yml`, um único arquivo para as instâncias internas, em que a variável `SERVICO` do `.env` escolhe qual serviço sobe. Cada instância tem o seu `.env` (fora do Git), com modelos em `.env.example`.
+- **Certificado HTTPS:** gerado com o **certbot** na própria borda, no modo `--webroot`: o NGINX (subindo antes com um certificado autoassinado) serve o desafio HTTP-01 em `/.well-known/acme-challenge/`. O container do NGINX monta `/etc/letsencrypt` como somente leitura, e a variável `CERT_DIR` escolhe qual certificado usar. Renovação automática pelo `certbot.timer`, com um *deploy hook* que recarrega o NGINX.
+- **Arquivos:** `deploy/borda/compose.yml` (NGINX, Gateway, Redis e RabbitMQ) e `deploy/servico/compose.yml`, um único arquivo para as instâncias internas, em que a variável `SERVICO` do `.env` escolhe qual serviço sobe. Cada instância tem o seu `.env` (fora do Git), com modelos em `.env.example`.
 - **Ambiente local:** um único `docker-compose.yml` com todos os serviços, para desenvolvimento e testes, com certificado autoassinado.
 - **Futuro:** Docker Swarm (cluster com as EC2, `docker stack deploy`).
 
@@ -891,8 +896,8 @@ Todas as instâncias são **t3.micro**, com a AMI **Debian** (usuário SSH `admi
 | Componentes stateless (SD 01) | Gateway e Assistente | ✅ |
 | Concorrência com asyncio, I/O-bound (SD 03) | `async`/`await` em todos os serviços; `asyncio.gather` | ✅ |
 | Sincronização com semáforo (SD 05) | `asyncio.Semaphore` no Assistente | ✅ |
-| Comunicação entre processos e sockets TCP (SD 06/08) | GraphQL/HTTP e AMQP sobre TCP entre máquinas | ⬜ |
+| Comunicação entre processos e sockets TCP (SD 06/08) | GraphQL/HTTP e AMQP sobre TCP entre máquinas | ✅ |
 | Tolerância a falhas | Timeouts, resposta parcial, fallback de IA, circuit breaker, nova tentativa | ✅ |
 | EDA, Pub/Sub e Produtor-Consumidor (SD 02/05) | Serviços publicam no RabbitMQ; Gateway consome | ✅ |
 | Cache e consistência (apresentação Redis) | Redis com TTL e invalidação por eventos; ADR-009 (CAP) | ✅ |
-| Deploy distribuído (apresentação Deploy Moderno) | 5 EC2 + Docker Compose | ✅ (esqueleto) |
+| Deploy distribuído (apresentação Deploy Moderno) | 5 EC2 + Docker Compose | ✅ |
