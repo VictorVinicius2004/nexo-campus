@@ -335,7 +335,7 @@ input EventoEntrada { titulo: String, dataInicio: String, dataFim: String }
 **Serviços internos:**
 ```graphql
 # Biblioteca
-type Query    { buscarLivros(termo: String!): [Livro!]!, infoBiblioteca: InfoBiblioteca! }
+type Query    { buscarLivros(termo: String): [Livro!]!, infoBiblioteca: InfoBiblioteca! }
 type Livro    { id: ID!, titulo: String!, autor: String!, assunto: String!, ano: Int!, totalExemplares: Int!, disponiveis: Int! }
 type InfoBiblioteca { horarios: [Horario!]!, diasFechada: [String!]!, prazoEmprestimoDias: Int!, limiteLivros: Int!, multaPorDia: Float!, regras: String! }
 type Horario  { diaSemana: String!, abertura: String!, fechamento: String! }
@@ -400,7 +400,7 @@ A IA é a **interface de linguagem natural** do sistema, e não a fonte dos dado
 
 | ID | Serviço | Parâmetros | O que devolve |
 |---|---|---|---|
-| `buscarLivros` | Biblioteca | `termo` (obrigatório) | Livros cujo título, autor ou assunto contém **todas** as palavras do termo, com exemplares disponíveis |
+| `buscarLivros` | Biblioteca | `termo` (opcional) | Livros cujo título, autor ou assunto contém **todas** as palavras do termo, com exemplares disponíveis. Sem termo, lista todo o acervo (disponíveis primeiro) |
 | `infoBiblioteca` | Biblioteca | — | Horários por dia da semana, dias fechada, prazo de empréstimo, limite de livros, multa e regras |
 | `calendario` | Acadêmico | `termo`, `desde`, `ate` (todos opcionais; datas `AAAA-MM-DD`) | Eventos do calendário (semestre, provas, feriados, recesso, matrícula, eventos) que acontecem no período |
 | `setores` | Acadêmico | `termo` (opcional) | Setores: o que fazem, local, horário de atendimento e contato |
@@ -717,7 +717,7 @@ Todas as instâncias são **t3.micro**, com a AMI **Debian** (usuário SSH `admi
 | **Concorrência** | `asyncio` em todos os serviços (I/O-bound); `asyncio.gather` no Gateway para as consultas em paralelo. |
 | **Sincronização** | `asyncio.Semaphore` no Assistente para limitar chamadas simultâneas à IA. |
 | **Tolerância a falhas** | Timeout em toda chamada remota (conexão: 2 s; resposta: 3 s nos setores, 12 s no Assistente, 5 s por provedor de IA); resposta parcial com `servicosIndisponiveis`; fallback entre provedores de IA com circuit breaker (ADR-008); modos `DADOS_CRUS` e `ESCOLHA_MANUAL` (RF05); nova tentativa em outra réplica do Assistente; funcionamento sem cache se o Redis cair; `restart: unless-stopped`. |
-| **Cache** | Redis com TTL. Chaves `interp:<pergunta normalizada>` (24 h) e `dados:<serviço>:<consulta>:<parâmetros>` (5 min). Invalidação por eventos (RF07). |
+| **Cache** | Redis com TTL, sem persistência em disco (cache descartável) e limite de 64 MB com descarte dos itens menos usados (LRU). Chaves `interp:<data de hoje>:<pergunta normalizada>` (24 h; a data entra na chave porque "semana que vem" muda de sentido a cada dia) e `dados:<serviço>:<consulta>:<parâmetros>` (5 min). Só resultados de sucesso vão para o cache. Invalidação por eventos (RF07). Se o Redis cair, o Gateway segue sem cache (padrão *Special Case*: um objeto `SemCache` com a mesma interface). |
 | **Consistência** | Disponibilidade com atraso limitado (ADR-009): o cache pode servir dados até 5 min desatualizados; as escritas vão sempre ao único dono do dado. |
 | **Balanceamento** | Round robin no Gateway entre as URLs de `ASSISTENTE_URLS`, com nova tentativa na réplica seguinte (ADR-011). |
 | **Saúde** | `GET /health` em cada serviço; `GET /status` no Gateway consulta o `/health` de todos os serviços em paralelo (exposto pelo NGINX em `/api/status`). |
@@ -768,12 +768,12 @@ Todas as instâncias são **t3.micro**, com a AMI **Debian** (usuário SSH `admi
 
 ### ADR-008: Vários provedores de IA com fallback em cadeia
 - **Contexto:** a API de IA é uma dependência externa sujeita a cota esgotada (HTTP 429), instabilidade e lentidão. Os planos gratuitos têm limites por minuto e por dia.
-- **Decisão:** cadeia ordenada e configurável (`IA_PROVEDORES=gemini,groq`): **Gemini → Groq → modos de degradação do RF05**. Cada provedor fica atrás de uma interface comum (Adapter/Strategy), com timeout próprio (5 s) e **circuit breaker** por provedor (estado em memória, por réplica): uma falha de rede ou HTTP (ex.: 429, 503) abre o disjuntor por 60 s, e as chamadas seguintes vão direto para o próximo provedor. Uma resposta fora do formato JSON passa para o próximo provedor, sem abrir o disjuntor. Modelos: `gemini-3.5-flash` (o `flash-lite` errou cálculos de prazo nos testes) e `openai/gpt-oss-120b` no Groq.
+- **Decisão:** cadeia ordenada e configurável (`IA_PROVEDORES=groq,gemini`): **Groq → Gemini → modos de degradação do RF05**. A ordem começou como Gemini → Groq, mas em 13/12 o Gemini passou horas com timeouts e HTTP 503 (modelo sobrecarregado), enquanto o Groq respondeu certo a todas as perguntas da demo em ~1 s. Como a ordem é só configuração, foi invertida sem mudar código. Cada provedor fica atrás de uma interface comum (Adapter/Strategy), com timeout próprio (5 s) e **circuit breaker** por provedor (estado em memória, por réplica): uma falha de rede ou HTTP (ex.: 429, 503) abre o disjuntor por 60 s, e as chamadas seguintes vão direto para o próximo provedor. Uma resposta fora do formato JSON passa para o próximo provedor, sem abrir o disjuntor. Modelos: `gemini-3.5-flash` (o `flash-lite` errou cálculos de prazo nos testes) e `openai/gpt-oss-120b` no Groq.
 - **Consequências:** (+) elimina o ponto único de falha da IA; `provedorIA` torna o fallback demonstrável. (−) mais código e chaves; estilos de resposta diferentes por provedor; cada réplica aprende sozinha o estado dos disjuntores.
 
 ### ADR-009: Disponibilidade com atraso limitado (cache com TTL + invalidação por eventos)
 - **Contexto:** pelo teorema CAP, quando há cópias de um dado (aqui, o cache), é preciso escolher entre sempre responder (disponibilidade) e nunca responder com dado velho (consistência). Para informações do campus, um dado alguns minutos atrasado tem custo baixo (no pior caso, o aluno vai à biblioteca e o livro já saiu).
-- **Decisão:** priorizar a disponibilidade, com atraso limitado: TTL de 5 min nos resultados, invalidação imediata por eventos (RF07) e indicação de `origem: "cache"` na resposta. As escritas vão sempre ao serviço dono do dado, que é a única cópia "oficial". A interpretação (pergunta → consultas) não depende dos dados e fica 24 h em cache.
+- **Decisão:** priorizar a disponibilidade, com atraso limitado: TTL de 5 min nos resultados, invalidação imediata por eventos (RF07) e indicação de `origem: "cache"` na resposta. As escritas vão sempre ao serviço dono do dado, que é a única cópia "oficial". A interpretação (pergunta → consultas) não depende dos dados e fica 24 h em cache, com a data de hoje na chave.
 - **Consequências:** (+) menos chamadas aos serviços e à IA; o sistema responde mesmo se o RabbitMQ cair. (−) janela de até 5 min com dado desatualizado se um evento se perder. Evolução: padrão *outbox* para garantir a publicação dos eventos.
 
 ### ADR-010: Token por setor nas mutations, sem login de usuários
@@ -887,5 +887,5 @@ Todas as instâncias são **t3.micro**, com a AMI **Debian** (usuário SSH `admi
 | Comunicação entre processos e sockets TCP (SD 06/08) | GraphQL/HTTP e AMQP sobre TCP entre máquinas | ⬜ |
 | Tolerância a falhas | Timeouts, resposta parcial, fallback de IA, circuit breaker, nova tentativa | ✅ |
 | EDA, Pub/Sub e Produtor-Consumidor (SD 02/05) | Serviços publicam no RabbitMQ; Gateway consome | ⬜ |
-| Cache e consistência (apresentação Redis) | Redis com TTL e invalidação por eventos; ADR-009 (CAP) | ⬜ |
+| Cache e consistência (apresentação Redis) | Redis com TTL e invalidação por eventos; ADR-009 (CAP) | ✅ TTL (invalidação no bloco 8) |
 | Deploy distribuído (apresentação Deploy Moderno) | 5 EC2 + Docker Compose | ✅ (esqueleto) |

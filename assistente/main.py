@@ -1,5 +1,6 @@
 # Serviço Assistente: interpreta perguntas e redige respostas com IA (stateless, replicável).
 
+import logging
 import os
 from contextlib import asynccontextmanager
 
@@ -14,13 +15,15 @@ from provedores import CadeiaDeProvedores, Gemini, Groq
 SERVICO = "assistente"
 INSTANCIA_ID = os.getenv("INSTANCIA_ID", "local")
 
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+
 
 def criar_provedores() -> list:
     disponiveis = {
         "gemini": lambda: Gemini(os.environ["GEMINI_API_KEY"], os.getenv("GEMINI_MODELO", "gemini-3.5-flash")),
         "groq": lambda: Groq(os.environ["GROQ_API_KEY"], os.getenv("GROQ_MODELO", "openai/gpt-oss-120b")),
     }
-    ordem = os.getenv("IA_PROVEDORES", "gemini,groq").split(",")
+    ordem = os.getenv("IA_PROVEDORES", "groq,gemini").split(",")
     return [disponiveis[nome.strip()]() for nome in ordem]
 
 

@@ -1,4 +1,4 @@
-# Instância de borda (EC2-1): NGINX + Gateway. Redis e RabbitMQ entram nos blocos 7 e 8.
+# Instância de borda (EC2-1): NGINX, Gateway e Redis. O RabbitMQ entra no bloco 8.
 services:
   nginx:
     image: nginx:1.29-alpine
@@ -20,4 +20,9 @@ services:
   gateway:
     build: ../../gateway
     env_file: .env
+    restart: unless-stopped
+
+  redis:
+    image: redis:8-alpine
+    command: redis-server --maxmemory 64mb --maxmemory-policy allkeys-lru --save "" --appendonly no
     restart: unless-stopped

@@ -9,6 +9,7 @@ Regras:
 - Use somente IDs e parâmetros que existem no catálogo. Escolha no máximo 3 consultas.
 - Em "termo", use só as palavras-chave do assunto (ex.: "Tanenbaum", "redes", "feriado", "secretaria"),
   sem palavras genéricas como "livro", "biblioteca", "horário" ou "disponível".
+- Se a pergunta pedir uma lista geral (ex.: "que livros estão disponíveis?"), use a consulta sem o parâmetro "termo".
 - Use a data de hoje para converter datas relativas ("amanhã", "semana que vem") em AAAA-MM-DD.
 - Se a pergunta não tiver relação com o catálogo, devolva a lista vazia.
 - Responda apenas com JSON no formato: {"consultas": [{"id": "<id>", "parametros": {"<nome>": "<valor>"}}]}"""

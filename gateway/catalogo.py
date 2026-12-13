@@ -27,9 +27,9 @@ CATALOGO: dict[str, Consulta] = {
         Consulta(
             id="buscarLivros",
             servico="biblioteca",
-            descricao="Livros do acervo cujo título, autor ou assunto contém o termo, com exemplares disponíveis",
-            parametros=[Parametro("termo", "palavras do título, autor ou assunto", obrigatorio=True)],
-            documento="""query($termo: String!) {
+            descricao="Livros do acervo com exemplares disponíveis; o termo filtra por título, autor ou assunto (sem termo, lista todo o acervo)",
+            parametros=[Parametro("termo", "palavras do título, autor ou assunto")],
+            documento="""query($termo: String) {
                 buscarLivros(termo: $termo) { id titulo autor assunto ano totalExemplares disponiveis }
             }""",
         ),

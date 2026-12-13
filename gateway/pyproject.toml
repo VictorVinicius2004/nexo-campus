@@ -6,6 +6,7 @@ requires-python = ">=3.14"
 dependencies = [
     "fastapi>=0.168.0",
     "httpx>=0.29.0",
+    "redis>=8.2.0",
     "strawberry-graphql[fastapi]>=0.345.3",
     "uvicorn[standard]>=0.56.0",
 ]

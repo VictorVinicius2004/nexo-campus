@@ -3,6 +3,7 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from cache import TTL_INTERPRETACAO_S, chave_da_interpretacao
 from catalogo import ConsultaPedida, descrever_para_ia, validar
 from consultas import executar_consultas
 from servicos import Assistentes, ErroNoServico, ServicoIndisponivel, Setores
@@ -26,24 +27,33 @@ FALHA_NA_REDACAO = "Não foi possível redigir a resposta. Veja abaixo os dados 
 
 
 class Pergunta:
-    def __init__(self, setores: Setores, assistentes: Assistentes, catalogo: list[ConsultaDisponivel]):
+    def __init__(self, setores: Setores, assistentes: Assistentes, cache, catalogo: list[ConsultaDisponivel]):
         self.setores = setores
         self.assistentes = assistentes
+        self.cache = cache
         self.catalogo = catalogo
 
     async def responder(self, texto: str) -> Resposta:
+        chave = chave_da_interpretacao(texto, _hoje())
         try:
-            interpretacao = await self.assistentes.executar(INTERPRETAR, _variaveis_interpretar(texto))
+            interpretacao = await self._interpretar(texto, chave)
         except (ServicoIndisponivel, ErroNoServico):
             return self._escolha_manual(IA_INDISPONIVEL, uso_da_ia=[])
 
-        uso_da_ia = [_uso("interpretar", interpretacao["interpretar"])]
-        pedidas = _consultas_pedidas(interpretacao["interpretar"]["consultas"])
+        uso_da_ia = [_uso("interpretar", interpretacao)]
+        pedidas = _consultas_pedidas(interpretacao["consultas"])
         if pedidas is None or validar(pedidas):
             return self._escolha_manual(NAO_ENTENDI, uso_da_ia)
 
-        resultado = await executar_consultas(self.setores, pedidas)
+        await self.cache.gravar(chave, interpretacao, TTL_INTERPRETACAO_S)
+        resultado = await executar_consultas(self.setores, self.cache, pedidas)
         return await self._redigir(texto, resultado, uso_da_ia)
+
+    async def _interpretar(self, texto: str, chave: str) -> dict:
+        if (em_cache := await self.cache.ler(chave)) is not None:
+            return {**em_cache, "provedorIa": "cache", "instancia": "redis"}
+        resposta = await self.assistentes.executar(INTERPRETAR, _variaveis_interpretar(texto))
+        return resposta["interpretar"]
 
     async def _redigir(self, texto: str, resultado: ResultadoConsultas, uso_da_ia: list[UsoDaIA]) -> Resposta:
         try:

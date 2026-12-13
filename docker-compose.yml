@@ -25,6 +25,12 @@ services:
       BIBLIOTECA_URL: http://biblioteca:8000
       ACADEMICO_URL: http://academico:8000
       ASSISTENTE_URLS: http://assistente1:8000,http://assistente2:8000
+      REDIS_URL: redis://redis:6379/0
+    restart: unless-stopped
+
+  redis:
+    image: redis:8-alpine
+    command: redis-server --maxmemory 64mb --maxmemory-policy allkeys-lru --save "" --appendonly no
     restart: unless-stopped
 
   biblioteca:

@@ -1,6 +1,7 @@
 # Gateway: ponto único de entrada da API; monta as dependências e expõe o schema GraphQL público.
 
 import asyncio
+import logging
 import os
 from contextlib import asynccontextmanager
 
@@ -8,6 +9,7 @@ import strawberry
 from fastapi import FastAPI
 from strawberry.fastapi import GraphQLRouter
 
+from cache import criar_cache
 from catalogo import CATALOGO, ConsultaPedida, validar
 from consultas import executar_consultas
 from pergunta import Pergunta
@@ -15,6 +17,8 @@ from servicos import Assistentes, ClienteGraphQL, Setores
 from tipos import ConsultaDisponivel, ConsultaEntrada, Parametro, Resposta, ResultadoConsultas
 
 INSTANCIA_ID = os.getenv("INSTANCIA_ID", "local")
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 URLS_SETORES = {
     "biblioteca": os.getenv("BIBLIOTECA_URL", "http://localhost:8001"),
     "academico": os.getenv("ACADEMICO_URL", "http://localhost:8002"),
@@ -25,6 +29,7 @@ cliente_setores = ClienteGraphQL(timeout_s=float(os.getenv("TIMEOUT_SERVICOS_S",
 cliente_assistentes = ClienteGraphQL(timeout_s=float(os.getenv("TIMEOUT_ASSISTENTE_S", "12")))
 setores = Setores(cliente_setores, URLS_SETORES)
 assistentes = Assistentes(cliente_assistentes, ASSISTENTE_URLS)
+cache = criar_cache(os.getenv("REDIS_URL"))
 
 
 def catalogo_publico() -> list[ConsultaDisponivel]:
@@ -39,7 +44,7 @@ def catalogo_publico() -> list[ConsultaDisponivel]:
     ]
 
 
-pergunta = Pergunta(setores, assistentes, catalogo_publico())
+pergunta = Pergunta(setores, assistentes, cache, catalogo_publico())
 
 
 @strawberry.type
@@ -57,7 +62,7 @@ class Query:
         pedidas = [ConsultaPedida(id=c.id, parametros=c.parametros or {}) for c in consultas]
         if erros := validar(pedidas):
             raise ValueError("; ".join(erros))
-        return await executar_consultas(setores, pedidas)
+        return await executar_consultas(setores, cache, pedidas)
 
 
 @asynccontextmanager
@@ -65,6 +70,7 @@ async def ciclo_de_vida(app: FastAPI):
     yield
     await cliente_setores.fechar()
     await cliente_assistentes.fechar()
+    await cache.fechar()
 
 
 app = FastAPI(title="Nexo Campus: gateway", lifespan=ciclo_de_vida)

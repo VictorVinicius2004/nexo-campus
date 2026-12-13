@@ -44,8 +44,8 @@ class InfoBiblioteca:
     regras: str
 
 
-def filtro_por_palavras(termo: str, colunas: str) -> tuple[str, list[str]]:
-    palavras = [p for p in termo.split() if len(p) >= 3]
+def filtro_por_palavras(termo: str | None, colunas: str) -> tuple[str, list[str]]:
+    palavras = [p for p in (termo or "").split() if len(p) >= 3]
     condicoes = [f"unaccent(lower({colunas})) LIKE unaccent(lower(${i}))" for i in range(1, len(palavras) + 1)]
     return " AND ".join(condicoes) or "TRUE", [f"%{p}%" for p in palavras]
 
@@ -60,10 +60,12 @@ def para_horario(linha: asyncpg.Record) -> Horario:
 
 @strawberry.type
 class Query:
-    @strawberry.field(description="Livros cujo título, autor ou assunto contém todas as palavras do termo")
-    async def buscar_livros(self, termo: str) -> list[Livro]:
+    @strawberry.field(description="Livros cujo título, autor ou assunto contém todas as palavras do termo; sem termo, todo o acervo")
+    async def buscar_livros(self, termo: str | None = None) -> list[Livro]:
         where, params = filtro_por_palavras(termo, "titulo || ' ' || autor || ' ' || assunto")
-        linhas = await banco.fetch(f"SELECT * FROM livros WHERE {where} ORDER BY titulo LIMIT 20", *params)
+        linhas = await banco.fetch(
+            f"SELECT * FROM livros WHERE {where} ORDER BY disponiveis > 0 DESC, titulo LIMIT 50", *params
+        )
         return [Livro(**dict(linha)) for linha in linhas]
 
     @strawberry.field(description="Horários de funcionamento e regras de empréstimo")
