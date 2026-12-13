@@ -31,9 +31,14 @@ server {
         index index.html;
     }
 
-    # API GraphQL (a partir do bloco 4).
+    # O DNS interno do Docker é consultado a cada 10 s: se o container do Gateway for
+    # recriado (e mudar de IP), o NGINX encontra o novo endereço sem precisar reiniciar.
+    resolver 127.0.0.11 valid=10s;
+    set $gateway gateway:8000;
+
+    # API GraphQL.
     location /graphql {
-        proxy_pass http://gateway:8000/graphql;
+        proxy_pass http://$gateway;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto https;
@@ -41,7 +46,8 @@ server {
 
     # Rotas auxiliares do Gateway: /api/health e /api/status.
     location /api/ {
-        proxy_pass http://gateway:8000/;
+        rewrite ^/api/(.*)$ /$1 break;
+        proxy_pass http://$gateway;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto https;

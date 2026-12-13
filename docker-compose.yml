@@ -31,12 +31,50 @@ services:
     build: ./biblioteca
     environment:
       INSTANCIA_ID: biblioteca-local
+      DATABASE_URL: postgresql://nexo:nexo@postgres-biblioteca:5432/biblioteca
+    depends_on:
+      postgres-biblioteca:
+        condition: service_healthy
+    restart: unless-stopped
+
+  postgres-biblioteca:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: biblioteca
+      POSTGRES_USER: nexo
+      POSTGRES_PASSWORD: nexo
+    volumes:
+      - ./biblioteca/db:/docker-entrypoint-initdb.d:ro
+      - dados-biblioteca:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nexo -d biblioteca"]
+      interval: 3s
+      retries: 20
     restart: unless-stopped
 
   academico:
     build: ./academico
     environment:
       INSTANCIA_ID: academico-local
+      DATABASE_URL: postgresql://nexo:nexo@postgres-academico:5432/academico
+    depends_on:
+      postgres-academico:
+        condition: service_healthy
+    restart: unless-stopped
+
+  postgres-academico:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: academico
+      POSTGRES_USER: nexo
+      POSTGRES_PASSWORD: nexo
+    volumes:
+      - ./academico/db:/docker-entrypoint-initdb.d:ro
+      - dados-academico:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nexo -d academico"]
+      interval: 3s
+      retries: 20
     restart: unless-stopped
 
   assistente1:
@@ -50,3 +88,7 @@ services:
     environment:
       INSTANCIA_ID: assistente-local-2
     restart: unless-stopped
+
+volumes:
+  dados-biblioteca:
+  dados-academico:

@@ -4,6 +4,8 @@ version = "0.1.0"
 description = "Add your description here"
 requires-python = ">=3.14"
 dependencies = [
+    "asyncpg>=0.32.0",
     "fastapi>=0.168.0",
+    "strawberry-graphql[fastapi]>=0.345.3",
     "uvicorn[standard]>=0.56.0",
 ]
