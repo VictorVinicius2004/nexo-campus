@@ -2,6 +2,9 @@
 # ao iniciar: ${CERT_DIR} vira a pasta do certificado (só variáveis definidas no
 # ambiente são trocadas; as do NGINX, como $host, ficam intactas).
 
+# Não revela a versão do NGINX nas páginas de erro e nos cabeçalhos.
+server_tokens off;
+
 # Porta 80: só redireciona para HTTPS e atende a validação do Let's Encrypt.
 server {
     listen 80;
