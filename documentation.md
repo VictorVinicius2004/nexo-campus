@@ -309,14 +309,14 @@ enum ModoResposta {
 
 type Resposta {
   modo: ModoResposta!
-  texto: String                              # nulo em DADOS_CRUS
-  consultasExecutadas: [ConsultaExecutada!]! # RF02: as fontes
-  dados: JSON                                # resultados das consultas
+  texto: String                              # resposta da IA ou mensagem explicando o modo
+  consultasExecutadas: [ConsultaExecutada!]! # RF02: as fontes, com os dados de cada consulta
   servicosIndisponiveis: [String!]!          # RF04
   sugestoes: [ConsultaDisponivel!]!          # preenchido em ESCOLHA_MANUAL
-  provedorIA: String                         # RNF02
-  respondidoPor: String                      # RNF02: instância do Assistente
+  usoDaIa: [UsoDaIA!]!                       # RNF02: provedor e instância em cada etapa
 }
+
+type UsoDaIA { etapa: String!, provedor: String!, instancia: String! } # etapa: "interpretar" ou "redigir"
 
 type ConsultaDisponivel { id: String!, servico: String!, descricao: String!, parametros: [Parametro!]! }
 type Parametro          { nome: String!, descricao: String!, obrigatorio: Boolean! }
@@ -325,7 +325,7 @@ type ResultadoConsultas { consultasExecutadas: [ConsultaExecutada!]!, servicosIn
 type ConsultaExecutada {
   id: String!, servico: String!, parametros: JSON
   origem: String!   # "servico" ou "cache"
-  ok: Boolean!, dados: JSON, erro: String
+  servicoDisponivel: Boolean!, ok: Boolean!, dados: JSON, erro: String
 }
 input EventoEntrada { titulo: String, dataInicio: String, dataFim: String }
 ```
@@ -350,10 +350,10 @@ type Mutation { atualizarEvento(id: ID!, entrada: EventoEntrada!): EventoAcademi
 # Assistente
 type Query {
   interpretar(pergunta: String!, catalogo: JSON!, hoje: String!): Interpretacao!
-  redigir(pergunta: String!, dados: JSON!, servicosIndisponiveis: [String!]!): Redacao!
+  redigir(pergunta: String!, dados: JSON!, servicosIndisponiveis: [String!]!, hoje: String!): Redacao!
 }
-type Interpretacao { consultas: JSON!, provedorIA: String!, instancia: String! } # consultas: [{id, parametros}], lista vazia = fora do escopo
-type Redacao       { texto: String!, provedorIA: String!, instancia: String! }
+type Interpretacao { consultas: JSON!, provedorIa: String!, instancia: String! } # consultas: [{id, parametros}], lista vazia = fora do escopo
+type Redacao       { texto: String!, provedorIa: String!, instancia: String! }
 ```
 
 ### 5.4 Papel do GraphQL na arquitetura
@@ -716,7 +716,7 @@ Todas as instâncias são **t3.micro**, com a AMI **Debian** (usuário SSH `admi
 | **Comunicação** | GraphQL sobre HTTP entre os containers (`httpx.AsyncClient`); eventos via AMQP (`aio-pika`). |
 | **Concorrência** | `asyncio` em todos os serviços (I/O-bound); `asyncio.gather` no Gateway para as consultas em paralelo. |
 | **Sincronização** | `asyncio.Semaphore` no Assistente para limitar chamadas simultâneas à IA. |
-| **Tolerância a falhas** | Timeout em toda chamada remota; resposta parcial com `servicosIndisponiveis`; fallback entre provedores de IA com circuit breaker (ADR-008); modos `DADOS_CRUS` e `ESCOLHA_MANUAL` (RF05); nova tentativa em outra réplica do Assistente; funcionamento sem cache se o Redis cair; `restart: unless-stopped`. |
+| **Tolerância a falhas** | Timeout em toda chamada remota (conexão: 2 s; resposta: 3 s nos setores, 12 s no Assistente, 5 s por provedor de IA); resposta parcial com `servicosIndisponiveis`; fallback entre provedores de IA com circuit breaker (ADR-008); modos `DADOS_CRUS` e `ESCOLHA_MANUAL` (RF05); nova tentativa em outra réplica do Assistente; funcionamento sem cache se o Redis cair; `restart: unless-stopped`. |
 | **Cache** | Redis com TTL. Chaves `interp:<pergunta normalizada>` (24 h) e `dados:<serviço>:<consulta>:<parâmetros>` (5 min). Invalidação por eventos (RF07). |
 | **Consistência** | Disponibilidade com atraso limitado (ADR-009): o cache pode servir dados até 5 min desatualizados; as escritas vão sempre ao único dono do dado. |
 | **Balanceamento** | Round robin no Gateway entre as URLs de `ASSISTENTE_URLS`, com nova tentativa na réplica seguinte (ADR-011). |
@@ -768,9 +768,8 @@ Todas as instâncias são **t3.micro**, com a AMI **Debian** (usuário SSH `admi
 
 ### ADR-008: Vários provedores de IA com fallback em cadeia
 - **Contexto:** a API de IA é uma dependência externa sujeita a cota esgotada (HTTP 429), instabilidade e lentidão. Os planos gratuitos têm limites por minuto e por dia.
-- **Decisão:** cadeia ordenada e configurável (`IA_PROVEDORES=gemini,groq`): **Gemini → Groq → modos de degradação do RF05**. Cada provedor fica atrás de uma interface comum (Adapter/Strategy), com timeout próprio, **orçamento de tempo total** e **circuit breaker** por provedor (estado em memória, por réplica).
+- **Decisão:** cadeia ordenada e configurável (`IA_PROVEDORES=gemini,groq`): **Gemini → Groq → modos de degradação do RF05**. Cada provedor fica atrás de uma interface comum (Adapter/Strategy), com timeout próprio (5 s) e **circuit breaker** por provedor (estado em memória, por réplica): uma falha de rede ou HTTP (ex.: 429, 503) abre o disjuntor por 60 s, e as chamadas seguintes vão direto para o próximo provedor. Uma resposta fora do formato JSON passa para o próximo provedor, sem abrir o disjuntor. Modelos: `gemini-3.5-flash` (o `flash-lite` errou cálculos de prazo nos testes) e `openai/gpt-oss-120b` no Groq.
 - **Consequências:** (+) elimina o ponto único de falha da IA; `provedorIA` torna o fallback demonstrável. (−) mais código e chaves; estilos de resposta diferentes por provedor; cada réplica aprende sozinha o estado dos disjuntores.
-- `TODO`: registrar os limites reais de cada plano e os modelos usados.
 
 ### ADR-009: Disponibilidade com atraso limitado (cache com TTL + invalidação por eventos)
 - **Contexto:** pelo teorema CAP, quando há cópias de um dado (aqui, o cache), é preciso escolher entre sempre responder (disponibilidade) e nunca responder com dado velho (consistência). Para informações do campus, um dado alguns minutos atrasado tem custo baixo (no pior caso, o aluno vai à biblioteca e o livro já saiu).
@@ -879,14 +878,14 @@ Todas as instâncias são **t3.micro**, com a AMI **Debian** (usuário SSH `admi
 | Conceito (aula) | Onde aparece | Implementado? |
 |---|---|---|
 | Arquitetura cliente-servidor (SD 02) | Cliente ↔ NGINX ↔ Gateway ↔ Serviços | ✅ |
-| Microsserviços e API Gateway (SD 02) | Seções 4 e 5 | ⬜ |
-| Transparência de acesso, localização, replicação e falha (SD 01) | Um único schema público; réplicas e falhas ocultas do cliente | ⬜ |
-| Escalabilidade horizontal e balanceamento de carga (SD 01) | Réplicas do Assistente em EC2 diferentes, round robin no Gateway | ⬜ |
-| Componentes stateless (SD 01) | Gateway e Assistente | ⬜ |
+| Microsserviços e API Gateway (SD 02) | Seções 4 e 5 | ✅ |
+| Transparência de acesso, localização, replicação e falha (SD 01) | Um único schema público; réplicas e falhas ocultas do cliente | ✅ |
+| Escalabilidade horizontal e balanceamento de carga (SD 01) | Réplicas do Assistente em EC2 diferentes, round robin no Gateway | ✅ |
+| Componentes stateless (SD 01) | Gateway e Assistente | ✅ |
 | Concorrência com asyncio, I/O-bound (SD 03) | `async`/`await` em todos os serviços; `asyncio.gather` | ✅ |
-| Sincronização com semáforo (SD 05) | `asyncio.Semaphore` no Assistente | ⬜ |
+| Sincronização com semáforo (SD 05) | `asyncio.Semaphore` no Assistente | ✅ |
 | Comunicação entre processos e sockets TCP (SD 06/08) | GraphQL/HTTP e AMQP sobre TCP entre máquinas | ⬜ |
-| Tolerância a falhas | Timeouts, resposta parcial, fallback de IA, circuit breaker, nova tentativa | ⬜ |
+| Tolerância a falhas | Timeouts, resposta parcial, fallback de IA, circuit breaker, nova tentativa | ✅ |
 | EDA, Pub/Sub e Produtor-Consumidor (SD 02/05) | Serviços publicam no RabbitMQ; Gateway consome | ⬜ |
 | Cache e consistência (apresentação Redis) | Redis com TTL e invalidação por eventos; ADR-009 (CAP) | ⬜ |
 | Deploy distribuído (apresentação Deploy Moderno) | 5 EC2 + Docker Compose | ✅ (esqueleto) |

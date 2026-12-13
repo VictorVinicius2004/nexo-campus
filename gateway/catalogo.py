@@ -70,25 +70,47 @@ CATALOGO: dict[str, Consulta] = {
 }
 
 
-def validar(consultas: list[tuple[str, dict | None]]) -> list[str]:
-    erros = []
-    if not consultas:
-        erros.append("nenhuma consulta informada")
-    if len(consultas) > MAX_CONSULTAS:
-        erros.append(f"no máximo {MAX_CONSULTAS} consultas por vez")
-    for id_, parametros in consultas:
-        consulta = CATALOGO.get(id_)
-        if consulta is None:
-            erros.append(f"consulta '{id_}' não existe no catálogo")
-            continue
-        parametros = parametros or {}
-        permitidos = {p.nome for p in consulta.parametros}
-        for nome in parametros.keys() - permitidos:
-            erros.append(f"{id_}: parâmetro '{nome}' não existe")
-        for p in consulta.parametros:
-            if p.obrigatorio and not parametros.get(p.nome):
-                erros.append(f"{id_}: parâmetro '{p.nome}' é obrigatório")
-        for nome, valor in parametros.items():
-            if valor is not None and not isinstance(valor, str):
-                erros.append(f"{id_}: parâmetro '{nome}' deve ser texto")
+@dataclass(frozen=True)
+class ConsultaPedida:
+    id: str
+    parametros: dict
+
+
+def validar(pedidas: list[ConsultaPedida]) -> list[str]:
+    if not pedidas:
+        return ["nenhuma consulta informada"]
+    if len(pedidas) > MAX_CONSULTAS:
+        return [f"no máximo {MAX_CONSULTAS} consultas por vez"]
+    return [erro for pedida in pedidas for erro in _erros_da_consulta(pedida)]
+
+
+def _erros_da_consulta(pedida: ConsultaPedida) -> list[str]:
+    consulta = CATALOGO.get(pedida.id)
+    if consulta is None:
+        return [f"consulta '{pedida.id}' não existe no catálogo"]
+    if not isinstance(pedida.parametros, dict):
+        return [f"{pedida.id}: os parâmetros devem ser um objeto"]
+    permitidos = {p.nome for p in consulta.parametros}
+    erros = [f"{pedida.id}: parâmetro '{nome}' não existe" for nome in pedida.parametros.keys() - permitidos]
+    erros += [
+        f"{pedida.id}: parâmetro '{p.nome}' é obrigatório"
+        for p in consulta.parametros
+        if p.obrigatorio and not pedida.parametros.get(p.nome)
+    ]
+    erros += [
+        f"{pedida.id}: parâmetro '{nome}' deve ser texto"
+        for nome, valor in pedida.parametros.items()
+        if valor is not None and not isinstance(valor, str)
+    ]
     return erros
+
+
+def descrever_para_ia() -> list[dict]:
+    return [
+        {
+            "id": c.id,
+            "descricao": c.descricao,
+            "parametros": [{"nome": p.nome, "descricao": p.descricao, "obrigatorio": p.obrigatorio} for p in c.parametros],
+        }
+        for c in CATALOGO.values()
+    ]

@@ -1,8 +1,152 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
-<head><meta charset="utf-8"><title>Nexo Campus</title></head>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nexo Campus</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; color: #1f2933; }
+    h1 { margin-bottom: 0; }
+    .subtitulo { color: #616e7c; margin-top: .25rem; }
+    form { display: flex; gap: .5rem; flex-wrap: wrap; margin: 1rem 0; }
+    input, select, button { font: inherit; padding: .5rem .75rem; border: 1px solid #cbd2d9; border-radius: 6px; }
+    input[name="texto"] { flex: 1; min-width: 240px; }
+    button { background: #2f5fd0; color: white; border: none; cursor: pointer; }
+    button.secundario { background: #e4e7eb; color: #1f2933; }
+    section { border: 1px solid #e4e7eb; border-radius: 8px; padding: 1rem; margin: 1rem 0; }
+    .resposta { font-size: 1.1rem; }
+    .modo { display: inline-block; padding: .1rem .5rem; border-radius: 4px; background: #e4e7eb; font-size: .8rem; }
+    .aviso { color: #b44d12; }
+    .detalhes { color: #616e7c; font-size: .9rem; }
+    pre { background: #f5f7fa; padding: .75rem; border-radius: 6px; overflow-x: auto; font-size: .85rem; }
+    [hidden] { display: none; }
+  </style>
+</head>
 <body>
   <h1>Nexo Campus</h1>
-  <p>Esqueleto no ar. Situação dos serviços: <a href="/api/status">/api/status</a></p>
+  <p class="subtitulo">Pergunte sobre a biblioteca, o calendário acadêmico e os setores do campus.</p>
+
+  <form id="form-pergunta">
+    <input name="texto" placeholder="Ex.: Que horas a biblioteca fecha na sexta?" required>
+    <button>Perguntar</button>
+    <button type="button" class="secundario" id="abrir-modo-cru">Consultar sem IA</button>
+  </form>
+
+  <section id="resultado" hidden>
+    <span class="modo" id="modo"></span>
+    <p class="resposta" id="texto"></p>
+    <p class="aviso" id="indisponiveis"></p>
+    <p class="detalhes" id="fontes"></p>
+    <p class="detalhes" id="uso-da-ia"></p>
+    <details id="dados-detalhes" hidden><summary>Dados das consultas</summary><pre id="dados"></pre></details>
+  </section>
+
+  <section id="modo-cru" hidden>
+    <h3>Consultar sem IA</h3>
+    <form id="form-consulta">
+      <select name="consulta" id="consulta"></select>
+      <span id="parametros"></span>
+      <button>Consultar</button>
+    </form>
+  </section>
+
+  <script>
+    const ROTULOS_DO_MODO = { IA: "Respondido pela IA", DADOS_CRUS: "Dados sem redação", ESCOLHA_MANUAL: "Escolha uma consulta" };
+    const CAMPOS_DA_CONSULTA = "id servico parametros ok erro dados";
+    let catalogo = [];
+
+    async function graphql(query, variables = {}) {
+      const resposta = await fetch("/graphql", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query, variables }),
+      });
+      const corpo = await resposta.json();
+      if (corpo.errors) throw new Error(corpo.errors.map(e => e.message).join("; "));
+      return corpo.data;
+    }
+
+    async function perguntar(texto) {
+      mostrarCarregando();
+      const { perguntar } = await graphql(`query($texto: String!) {
+        perguntar(texto: $texto) {
+          modo texto servicosIndisponiveis
+          consultasExecutadas { ${CAMPOS_DA_CONSULTA} }
+          usoDaIa { etapa provedor instancia }
+        }
+      }`, { texto });
+      mostrarResultado(perguntar.modo, perguntar.texto, perguntar.consultasExecutadas, perguntar.servicosIndisponiveis, perguntar.usoDaIa);
+      if (perguntar.modo === "ESCOLHA_MANUAL") abrirModoCru();
+    }
+
+    async function consultar(id, parametros) {
+      mostrarCarregando();
+      const { consultar } = await graphql(`query($consultas: [ConsultaEntrada!]!) {
+        consultar(consultas: $consultas) { servicosIndisponiveis consultasExecutadas { ${CAMPOS_DA_CONSULTA} } }
+      }`, { consultas: [{ id, parametros }] });
+      mostrarResultado("DADOS_CRUS", "", consultar.consultasExecutadas, consultar.servicosIndisponiveis, []);
+    }
+
+    function mostrarCarregando() {
+      mostrarResultado(null, "Consultando...", [], [], []);
+    }
+
+    function mostrarResultado(modo, texto, consultas, indisponiveis, usoDaIa) {
+      document.getElementById("resultado").hidden = false;
+      document.getElementById("modo").hidden = !modo;
+      document.getElementById("modo").textContent = ROTULOS_DO_MODO[modo] || "";
+      document.getElementById("texto").textContent = texto || "";
+      document.getElementById("indisponiveis").textContent = indisponiveis.length
+        ? `Indisponível no momento: ${indisponiveis.join(", ")}. A resposta pode estar incompleta.` : "";
+      document.getElementById("fontes").textContent = consultas.length
+        ? `Fontes: ${consultas.map(c => `${c.id} (${c.servico})${c.ok ? "" : " — falhou"}`).join(", ")}` : "";
+      document.getElementById("uso-da-ia").textContent = usoDaIa.length
+        ? `IA: ${usoDaIa.map(u => `${u.etapa} por ${u.provedor} na instância ${u.instancia}`).join("; ")}` : "";
+      document.getElementById("dados-detalhes").hidden = !consultas.length;
+      document.getElementById("dados").textContent = JSON.stringify(consultas.map(c => c.dados ?? c.erro), null, 2);
+    }
+
+    function mostrarErro(erro) {
+      mostrarResultado(null, `Erro: ${erro.message}`, [], [], []);
+    }
+
+    async function abrirModoCru() {
+      if (!catalogo.length) {
+        catalogo = (await graphql("{ catalogo { id servico descricao parametros { nome descricao obrigatorio } } }")).catalogo;
+        const select = document.getElementById("consulta");
+        catalogo.forEach(c => select.add(new Option(`${c.descricao} (${c.servico})`, c.id)));
+        mostrarCamposDeParametros();
+      }
+      document.getElementById("modo-cru").hidden = false;
+    }
+
+    function mostrarCamposDeParametros() {
+      const consulta = catalogo.find(c => c.id === document.getElementById("consulta").value);
+      const campos = document.getElementById("parametros");
+      campos.replaceChildren(...consulta.parametros.map(p => {
+        const campo = document.createElement("input");
+        campo.name = p.nome;
+        campo.placeholder = p.descricao;
+        campo.required = p.obrigatorio;
+        return campo;
+      }));
+    }
+
+    function parametrosPreenchidos() {
+      const campos = [...document.querySelectorAll("#parametros input")].filter(campo => campo.value.trim());
+      return Object.fromEntries(campos.map(campo => [campo.name, campo.value.trim()]));
+    }
+
+    document.getElementById("form-pergunta").addEventListener("submit", evento => {
+      evento.preventDefault();
+      perguntar(evento.target.texto.value).catch(mostrarErro);
+    });
+    document.getElementById("abrir-modo-cru").addEventListener("click", () => abrirModoCru().catch(mostrarErro));
+    document.getElementById("consulta").addEventListener("change", mostrarCamposDeParametros);
+    document.getElementById("form-consulta").addEventListener("submit", evento => {
+      evento.preventDefault();
+      consultar(document.getElementById("consulta").value, parametrosPreenchidos()).catch(mostrarErro);
+    });
+  </script>
 </body>
 </html>

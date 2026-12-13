@@ -81,12 +81,16 @@ services:
     build: ./assistente
     environment:
       INSTANCIA_ID: assistente-local-1
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+      GROQ_API_KEY: ${GROQ_API_KEY}
     restart: unless-stopped
 
   assistente2:
     build: ./assistente
     environment:
       INSTANCIA_ID: assistente-local-2
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+      GROQ_API_KEY: ${GROQ_API_KEY}
     restart: unless-stopped
 
 volumes:

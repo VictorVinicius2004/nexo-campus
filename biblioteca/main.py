@@ -46,11 +46,16 @@ class InfoBiblioteca:
 
 def filtro_por_palavras(termo: str, colunas: str) -> tuple[str, list[str]]:
     palavras = [p for p in termo.split() if len(p) >= 3]
-    condicoes = [
-        f"unaccent(lower({colunas})) LIKE unaccent(lower(${i}))"
-        for i in range(1, len(palavras) + 1)
-    ]
+    condicoes = [f"unaccent(lower({colunas})) LIKE unaccent(lower(${i}))" for i in range(1, len(palavras) + 1)]
     return " AND ".join(condicoes) or "TRUE", [f"%{p}%" for p in palavras]
+
+
+def para_horario(linha: asyncpg.Record) -> Horario:
+    return Horario(
+        dia_semana=DIAS[linha["dia_semana"]],
+        abertura=linha["abertura"].strftime("%H:%M"),
+        fechamento=linha["fechamento"].strftime("%H:%M"),
+    )
 
 
 @strawberry.type
@@ -59,23 +64,16 @@ class Query:
     async def buscar_livros(self, termo: str) -> list[Livro]:
         where, params = filtro_por_palavras(termo, "titulo || ' ' || autor || ' ' || assunto")
         linhas = await banco.fetch(f"SELECT * FROM livros WHERE {where} ORDER BY titulo LIMIT 20", *params)
-        return [Livro(**dict(l)) for l in linhas]
+        return [Livro(**dict(linha)) for linha in linhas]
 
     @strawberry.field(description="Horários de funcionamento e regras de empréstimo")
     async def info_biblioteca(self) -> InfoBiblioteca:
         horarios = await banco.fetch("SELECT * FROM horarios ORDER BY dia_semana")
         politica = await banco.fetchrow("SELECT * FROM politica WHERE id = 1")
-        abertos = {h["dia_semana"] for h in horarios}
+        dias_abertos = {horario["dia_semana"] for horario in horarios}
         return InfoBiblioteca(
-            horarios=[
-                Horario(
-                    dia_semana=DIAS[h["dia_semana"]],
-                    abertura=h["abertura"].strftime("%H:%M"),
-                    fechamento=h["fechamento"].strftime("%H:%M"),
-                )
-                for h in horarios
-            ],
-            dias_fechada=[DIAS[d] for d in range(7) if d not in abertos],
+            horarios=[para_horario(horario) for horario in horarios],
+            dias_fechada=[DIAS[dia] for dia in range(7) if dia not in dias_abertos],
             prazo_emprestimo_dias=politica["prazo_emprestimo_dias"],
             limite_livros=politica["limite_livros"],
             multa_por_dia=float(politica["multa_por_dia"]),

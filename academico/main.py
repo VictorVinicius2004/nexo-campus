@@ -35,13 +35,20 @@ class Setor:
     descricao: str
 
 
-def filtro_por_palavras(termo: str | None, colunas: str, inicio: int = 1) -> tuple[list[str], list]:
+def filtro_por_palavras(termo: str | None, colunas: str) -> tuple[list[str], list]:
     palavras = [p for p in (termo or "").split() if len(p) >= 3]
-    condicoes = [
-        f"unaccent(lower({colunas})) LIKE unaccent(lower(${i}))"
-        for i in range(inicio, inicio + len(palavras))
-    ]
+    condicoes = [f"unaccent(lower({colunas})) LIKE unaccent(lower(${i}))" for i in range(1, len(palavras) + 1)]
     return condicoes, [f"%{p}%" for p in palavras]
+
+
+def para_evento(linha: asyncpg.Record) -> EventoAcademico:
+    return EventoAcademico(
+        id=linha["id"],
+        titulo=linha["titulo"],
+        tipo=linha["tipo"],
+        data_inicio=linha["data_inicio"].isoformat(),
+        data_fim=linha["data_fim"].isoformat(),
+    )
 
 
 def ler_data(valor: str | None, nome: str) -> date | None:
@@ -60,28 +67,22 @@ class Query:
         self, termo: str | None = None, desde: str | None = None, ate: str | None = None
     ) -> list[EventoAcademico]:
         condicoes, params = filtro_por_palavras(termo, "titulo || ' ' || tipo")
-        if (d := ler_data(desde, "desde")) is not None:
-            params.append(d)
+        if (data_desde := ler_data(desde, "desde")) is not None:
+            params.append(data_desde)
             condicoes.append(f"data_fim >= ${len(params)}")
-        if (a := ler_data(ate, "ate")) is not None:
-            params.append(a)
+        if (data_ate := ler_data(ate, "ate")) is not None:
+            params.append(data_ate)
             condicoes.append(f"data_inicio <= ${len(params)}")
         where = " AND ".join(condicoes) or "TRUE"
         linhas = await banco.fetch(f"SELECT * FROM eventos WHERE {where} ORDER BY data_inicio", *params)
-        return [
-            EventoAcademico(
-                id=l["id"], titulo=l["titulo"], tipo=l["tipo"],
-                data_inicio=l["data_inicio"].isoformat(), data_fim=l["data_fim"].isoformat(),
-            )
-            for l in linhas
-        ]
+        return [para_evento(linha) for linha in linhas]
 
     @strawberry.field(description="Setores do campus: local, horário de atendimento e contato")
     async def setores(self, termo: str | None = None) -> list[Setor]:
         condicoes, params = filtro_por_palavras(termo, "nome || ' ' || descricao")
         where = " AND ".join(condicoes) or "TRUE"
         linhas = await banco.fetch(f"SELECT * FROM setores WHERE {where} ORDER BY nome", *params)
-        return [Setor(**dict(l)) for l in linhas]
+        return [Setor(**dict(linha)) for linha in linhas]
 
 
 @asynccontextmanager
