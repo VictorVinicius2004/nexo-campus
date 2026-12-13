@@ -58,7 +58,30 @@ Projeto desenvolvido como Trabalho Final da disciplina de Sistemas Distribuídos
 | RNF05 | Dados vindos do cache podem estar desatualizados por, no máximo, o TTL do cache (5 min), e normalmente são invalidados em menos de 1 s por eventos (RF07) |
 | RNF06 | Gateway e Assistente não guardam estado entre requisições (*stateless*), para poderem ser replicados |
 
-### 1.4 *Stakeholders*
+### 1.4 Por que não um chatbot tradicional
+
+O Nexo Campus **não é um chatbot: é uma camada de integração dos sistemas do campus**, e a IA é uma das formas de usá-la. O valor está no que fica atrás da conversa.
+
+| Alternativa | Como funciona | Por que não resolve o problema |
+|---|---|---|
+| **Chatbot tradicional (regras / FAQ)** | Respostas prontas para perguntas previstas | Os dados ficam congelados: ninguém atualiza um FAQ a cada empréstimo de livro. Cada pergunta nova exige uma regra nova |
+| **IA genérica (sem acesso aos dados)** | O usuário pergunta direto ao modelo | O modelo não conhece os dados do campus e inventa respostas com confiança (alucinação) |
+| **IA com RAG (busca em documentos)** | Indexa textos e entrega trechos ao modelo | Serve para textos estáticos (regimento, editais), não para dados que mudam a todo momento, como exemplares disponíveis (ADR-003) |
+| **Portal único** | Uma página reúne as informações | O usuário ainda precisa navegar e cruzar os dados sozinho |
+| **Integração ponto a ponto** | Cada sistema chama os outros diretamente | Até N×(N−1) integrações; cada mudança quebra várias. Com o Gateway, é uma integração por setor |
+| **IA como orquestradora (agente)** | A IA decide, passo a passo, quais serviços chamar | Lenta, cara, não determinística e difícil de auditar; o sistema inteiro passaria a depender da IA (ADR-015) |
+
+**Diferenciais:**
+1. **Dados vivos, da fonte oficial:** cada resposta vem do sistema do setor no momento da pergunta. Os setores continuam donos dos seus dados, sem banco central.
+2. **IA controlada:** a IA só escolhe consultas de um catálogo fechado (RNF01) e redige a partir de dados reais.
+3. **Resposta verificável:** toda resposta informa as consultas feitas e os serviços usados (RF02).
+4. **Funciona sem IA:** o modo cru continua entregando os dados se a IA falhar (RF03, RF05).
+5. **Cruza setores numa pergunta só:** "se eu pegar um livro hoje, devolvo antes do fim do semestre?" junta biblioteca, calendário e a data de hoje.
+6. **Evolui sem refazer:** um setor novo é um serviço novo e algumas entradas no catálogo.
+
+> Um chatbot comum responde o que alguém escreveu nele. O Nexo Campus responde com os dados atuais de cada setor, mostra de onde tirou a resposta e continua funcionando mesmo quando a IA ou um setor fica fora do ar.
+
+### 1.5 *Stakeholders*
 
 | Papel | Expectativa |
 | ----- | ----------- |
@@ -778,6 +801,11 @@ Todas as instâncias são **t3.micro**, com a AMI **Debian** (usuário SSH `admi
 - **Contexto:** NGINX, Gateway, Redis e RabbitMQ poderiam ficar em instâncias separadas, mas o Learner Lab limita o número de instâncias e os créditos.
 - **Decisão:** os quatro rodam na borda, **cada um no seu container**. Eles se comunicam só pela rede, com endereços vindos de variáveis de ambiente (`REDIS_URL`, `RABBITMQ_URL`): estão **juntos na mesma máquina, mas não acoplados**.
 - **Consequências:** (+) menos instâncias; mover Redis e RabbitMQ para outra instância é só trocar o `.env`. (−) **destino compartilhado**: se a borda cair, os quatro caem juntos. A falha do Redis ou do RabbitMQ apenas degrada o sistema (sem cache; cache expira pelo TTL), mas a entrada (NGINX + Gateway) é um **ponto único de falha**. Evolução: duas ou mais instâncias de borda com NGINX + Gateway, atrás de um Load Balancer da AWS, o que é possível porque o Gateway é stateless (RNF06); Redis e RabbitMQ passam então para uma instância própria, compartilhada pelas bordas.
+
+### ADR-015: O Gateway orquestra, e não a IA
+- **Contexto:** uma alternativa seria a IA como agente orquestrador: ela receberia a pergunta e decidiria, chamada a chamada, quais serviços consultar (*tool calling* iterativo), executando as consultas ela mesma.
+- **Decisão:** a orquestração fica no **Gateway**, em código determinístico. A IA participa em dois pontos bem delimitados (interpretar e redigir), e o Gateway valida a interpretação antes de executar qualquer coisa.
+- **Consequências:** (+) paralelismo, timeouts, resposta parcial, cache e fallback ficam sob controle do código, previsíveis e testáveis; no máximo duas chamadas à IA por pergunta (custo e cota previsíveis); `consultasExecutadas` e `servicosIndisponiveis` são fatos registrados pelo Gateway, não relatos da IA; a IA nunca executa nada (RNF01); o sistema funciona sem IA (modo cru). (−) perguntas que exigem várias etapas dependentes ("ache o livro e, pelo assunto, sugira outros") não são atendidas numa única pergunta. Evolução: nível 3 de autonomia (seção 5.5), com o agente usando o mesmo catálogo e as mesmas validações do Gateway.
 
 ---
 
