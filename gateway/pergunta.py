@@ -9,6 +9,8 @@ from consultas import executar_consultas
 from servicos import Assistentes, ErroNoServico, ServicoIndisponivel, Setores
 from tipos import ConsultaDisponivel, ModoResposta, Resposta, ResultadoConsultas, UsoDaIA
 
+TAMANHO_MAXIMO = 300
+
 DIAS_DA_SEMANA = ["segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado", "domingo"]
 
 INTERPRETAR = """query($pergunta: String!, $catalogo: JSON!, $hoje: String!) {
@@ -34,6 +36,8 @@ class Pergunta:
         self.catalogo = catalogo
 
     async def responder(self, texto: str) -> Resposta:
+        if not texto.strip() or len(texto) > TAMANHO_MAXIMO:
+            raise ValueError(f"a pergunta deve ter entre 1 e {TAMANHO_MAXIMO} caracteres")
         chave = chave_da_interpretacao(texto, _hoje())
         try:
             interpretacao = await self._interpretar(texto, chave)

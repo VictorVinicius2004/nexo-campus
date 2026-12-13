@@ -147,7 +147,7 @@
             <button type="button" id="modo-sem-ia">Sem IA</button>
           </div>
           <form class="caixa" id="form-pergunta">
-            <input name="texto" placeholder="Ex.: Se eu pegar o livro do Tanenbaum hoje, devolvo antes das férias?" autocomplete="off" required>
+            <input name="texto" maxlength="300" placeholder="Ex.: Se eu pegar o livro do Tanenbaum hoje, devolvo antes das férias?" autocomplete="off" required>
             <button>Perguntar</button>
           </form>
           <form class="caixa" id="form-consulta" hidden>
@@ -155,7 +155,7 @@
             <span id="parametros" style="display:contents"></span>
             <button>Consultar</button>
           </form>
-          <footer>Projeto acadêmico, não oficial · Dados fictícios · Trabalho final de Sistemas Distribuídos · <a href="/graphql" target="_blank">API GraphQL</a></footer>
+          <footer>Projeto acadêmico, não oficial · Dados fictícios · As perguntas são enviadas a serviços de IA externos: não digite dados pessoais · Trabalho final de Sistemas Distribuídos · <a href="/graphql" target="_blank">API GraphQL</a></footer>
         </div>
       </div>
     </main>

@@ -851,8 +851,10 @@ Todas as instâncias são **t3.micro**, com a AMI **Debian** (usuário SSH `admi
 | IA inventar informações (alucinação) | Média | Médio | Prompt restrito aos dados; mostrar as fontes |
 | Queda da instância de borda (ponto único de falha) | Baixa | Alto | `restart: unless-stopped`; evolução com várias bordas atrás de um Load Balancer (ADR-014) |
 | Falha na emissão do certificado (DNS não propagado, limite do Let's Encrypt) | Média | Médio | Testar o DNS antes; fallback para certificado autoassinado no mesmo caminho (ADR-012) |
+| Esgotar a cota de IA com perguntas enormes ou em massa | Média | Médio | Pergunta limitada a 300 caracteres (Gateway e página); cache; disjuntor; segundo provedor; modo sem IA. Limite por IP descartado: no campus todos saem pelo mesmo IP (NAT). Evolução: limite global de chamadas à IA no Gateway (*token bucket*) |
+| Usuário digitar dados pessoais, enviados a provedores de IA externos | Baixa | Médio | Aviso na página ("não digite dados pessoais"); só a pergunta e dados públicos do campus vão à IA |
 
-**Débitos técnicos assumidos:** sem login de usuários (token por setor); sem modo conversa; serviços com estado sem réplicas; testes automatizados limitados; circuit breaker sem estado compartilhado entre réplicas; eventos podem se perder se o RabbitMQ cair (sem *outbox*); entrada (NGINX + Gateway) sem redundância (ADR-014); tráfego interno da VPC sem TLS (ADR-012).
+**Débitos técnicos assumidos:** sem login de usuários (token por setor); sem modo conversa; serviços com estado sem réplicas; testes automatizados limitados; circuit breaker sem estado compartilhado entre réplicas; eventos podem se perder se o RabbitMQ cair (sem *outbox*); entrada (NGINX + Gateway) sem redundância (ADR-014); tráfego interno da VPC sem TLS (ADR-012); token de setor fixo, sem expiração nem identificação de quem fez a escrita (evolução: login por funcionário com JWT); containers rodando como root (evolução: usuário sem privilégio no Dockerfile); GraphiQL e introspecção públicos (aceitável: as consultas já são públicas e as escritas exigem token).
 
 ---
 
