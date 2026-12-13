@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Nexo Campus</title>
+  <link rel="icon" type="image/png" href="/favicon.png">
   <style>
     :root {
       --fundo: #f4f6fb; --cartao: #ffffff; --borda: #e3e8f0; --texto: #1c2434; --suave: #64708a;
@@ -20,7 +21,7 @@
     /* Cabeçalho */
     header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .75rem 1.5rem; background: var(--cartao); border-bottom: 1px solid var(--borda); flex-wrap: wrap; }
     .marca { display: flex; align-items: center; gap: .6rem; font-weight: 700; font-size: 1.15rem; }
-    .marca-icone { width: 34px; height: 34px; border-radius: 10px; background: linear-gradient(135deg, var(--primaria), #6c8ff0); color: white; display: grid; place-items: center; font-size: 1rem; }
+    .marca-icone { width: 36px; height: 36px; }
     .marca small { display: block; font-weight: 400; font-size: .75rem; color: var(--suave); }
     .estado { display: flex; gap: .4rem; flex-wrap: wrap; }
     .estado span { display: inline-flex; align-items: center; gap: .35rem; font-size: .75rem; color: var(--suave); background: var(--fundo); border: 1px solid var(--borda); border-radius: 999px; padding: .2rem .6rem; }
@@ -51,6 +52,7 @@
 
     /* Boas-vindas */
     .boas-vindas { text-align: center; padding: 8vh 1rem 2rem; }
+    .logo-grande { width: 72px; height: 72px; margin-bottom: 1rem; }
     .boas-vindas h1 { font-size: 2rem; margin: 0 0 .5rem; }
     .boas-vindas p { color: var(--suave); margin: 0 auto 1.5rem; max-width: 520px; line-height: 1.5; }
     .sugestoes { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem; }
@@ -113,7 +115,7 @@
 <body>
   <header>
     <div class="marca">
-      <div class="marca-icone">N</div>
+      <img class="marca-icone" src="/logo.png" alt="">
       <div>Nexo Campus<small>Biblioteca, calendário e setores num só lugar</small></div>
     </div>
     <div class="estado" id="estado" title="Estado dos serviços (atualizado a cada 30 s)"></div>
@@ -130,6 +132,7 @@
       <div class="conversa" id="conversa">
         <div class="coluna" id="mensagens">
           <section class="boas-vindas" id="boas-vindas">
+            <img class="logo-grande" src="/logo.png" alt="Nexo Campus">
             <h1>Olá! O que você quer saber?</h1>
             <p>Pergunte em linguagem natural. A resposta vem dos sistemas da biblioteca e da secretaria acadêmica, com as fontes consultadas.</p>
             <div class="sugestoes" id="sugestoes"></div>

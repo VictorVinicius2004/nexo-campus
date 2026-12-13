@@ -1,3 +1,5 @@
+<p align="center"><img src="nginx/html/logo.png" width="96" alt="Logo do Nexo Campus"></p>
+
 # Nexo Campus
 
 **Um ponto único de consulta, em linguagem natural, aos sistemas independentes dos setores de um campus.**
@@ -17,6 +19,7 @@
 5. [Tecnologias utilizadas](#5-tecnologias-utilizadas)
 6. [Instruções para deploy](#6-instruções-para-deploy)
 7. [Como usar e demonstrar](#7-como-usar-e-demonstrar)
+8. [Licença](#licença)
 
 ---
 
@@ -287,3 +290,11 @@ mutation { atualizarEvento(id: "14", entrada: {dataFim: "2026-12-19"}) }
 | Registrar um empréstimo | A próxima consulta vem do serviço, já atualizada (cache invalidado por evento) |
 | Parar o RabbitMQ | As escritas continuam funcionando; o cache expira pelo TTL |
 | Parar o Redis | Tudo funciona, só mais lento (sem cache) |
+
+---
+
+## Licença
+
+O código está sob a [licença MIT](LICENSE): pode ser usado, modificado e redistribuído, desde que se mantenha o aviso de autoria.
+
+A **logo** (`nginx/html/logo.png` e `favicon.png`) foi criada por terceiro para este projeto e é usada com permissão; ela **não** está coberta pela licença MIT.
