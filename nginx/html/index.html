@@ -372,6 +372,35 @@
     }
 
     // ---------- Árvore, sugestões e modo sem IA ----------
+    // A árvore mostra só os exemplos cujas consultas o Gateway descobriu, mais as consultas novas sem exemplo.
+    const folhas = nos => nos.flatMap(no => no.filhos ? folhas(no.filhos) : [no]);
+
+    function filtrarArvore(nos, ids) {
+      return nos.flatMap(no => {
+        if (!no.filhos) return no.consultas.every(([id]) => ids.has(id)) ? [no] : [];
+        const filhos = filtrarArvore(no.filhos, ids);
+        return filhos.length ? [{ ...no, filhos }] : [];
+      });
+    }
+
+    function arvoreDisponivel() {
+      if (!catalogo.length) return ARVORE;
+      const exemplos = filtrarArvore(ARVORE, new Set(catalogo.map(c => c.id)));
+      const comExemplo = new Set(folhas(ARVORE).flatMap(f => f.consultas.map(([id]) => id)));
+      const novas = catalogo.filter(c => !comExemplo.has(c.id));
+      if (!novas.length) return exemplos;
+      const outros = novas.map(c => ({ titulo: nomeDaConsulta(c), pergunta: c.descricao, consultas: [[c.id]] }));
+      return [...exemplos, { titulo: "🧩 Outros serviços", filhos: outros }];
+    }
+
+    function mostrarArvore() {
+      const arvore = arvoreDisponivel();
+      const visiveis = new Set(folhas(arvore));
+      document.getElementById("arvore").replaceChildren(...montarArvore(arvore));
+      document.getElementById("sugestoes").replaceChildren(...SUGESTOES.filter(item => visiveis.has(item)).map(item =>
+        el("button", { type: "button", onclick: () => usarItem(item) }, item.pergunta)));
+    }
+
     function montarArvore(nos) {
       return nos.map(no => no.filhos
         ? el("details", {}, el("summary", {}, no.titulo), el("div", { className: "filhos" }, montarArvore(no.filhos)))
@@ -396,15 +425,17 @@
     }
 
     async function carregarCatalogo() {
-      if (catalogo.length) return;
-      catalogo = (await graphql("{ catalogo { id servico descricao parametros { nome descricao obrigatorio } } }")).catalogo;
+      const novo = (await graphql("{ catalogo { id servico descricao parametros { nome descricao obrigatorio } } }")).catalogo;
+      if (novo.map(c => c.id).join() === catalogo.map(c => c.id).join()) return;
+      catalogo = novo;
       document.getElementById("consulta").replaceChildren(...catalogo.map(c => new Option(nomeDaConsulta(c), c.id)));
       mostrarCamposDeParametros();
+      mostrarArvore();
     }
 
     function mostrarCamposDeParametros() {
       const consulta = catalogo.find(c => c.id === document.getElementById("consulta").value);
-      document.getElementById("parametros").replaceChildren(...consulta.parametros.map(p =>
+      document.getElementById("parametros").replaceChildren(...(consulta?.parametros ?? []).map(p =>
         el("input", { name: p.nome, placeholder: p.descricao, title: `${p.nome}: ${p.descricao}`, required: p.obrigatorio, className: "param" })));
     }
 
@@ -414,9 +445,8 @@
     }
 
     // ---------- Eventos ----------
-    document.getElementById("arvore").append(...montarArvore(ARVORE));
-    document.getElementById("sugestoes").append(...SUGESTOES.map(item =>
-      el("button", { type: "button", onclick: () => usarItem(item) }, item.pergunta)));
+    mostrarArvore();
+    carregarCatalogo().catch(() => {});
 
     document.getElementById("form-pergunta").addEventListener("submit", evento => {
       evento.preventDefault();
@@ -436,7 +466,7 @@
     document.getElementById("modo-sem-ia").addEventListener("click", () => trocarModo(true));
 
     atualizarEstado();
-    setInterval(atualizarEstado, 30000);
+    setInterval(() => { atualizarEstado(); carregarCatalogo().catch(() => {}); }, 30000);
   </script>
 </body>
 </html>
