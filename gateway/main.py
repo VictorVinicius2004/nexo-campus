@@ -113,11 +113,5 @@ async def health() -> dict:
 @app.get("/status")
 async def status() -> dict:
     servicos = {**registro.servicos(), **{f"assistente{i}": url for i, url in enumerate(ASSISTENTE_URLS, start=1)}}
-    saudes = await asyncio.gather(*(_saude(url) for url in servicos.values()))
+    saudes = await asyncio.gather(*(cliente_setores.verificar_saude(url) for url in servicos.values()))
     return {"gateway": INSTANCIA_ID, "servicos": dict(zip(servicos, saudes))}
-
-
-async def _saude(url: str | None) -> dict:
-    if url is None:
-        return {"ok": False, "erro": "sem anúncio recente"}
-    return await cliente_setores.verificar_saude(url)

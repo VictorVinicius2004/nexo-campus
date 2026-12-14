@@ -1,6 +1,7 @@
 # Registro de serviços (descoberta): montado com os anúncios que cada setor publica no RabbitMQ a cada 10 s.
-# O catálogo aprendido fica guardado mesmo se o setor cair, para a resposta parcial avisar o que faltou (RF04);
-# já o endereço de cada instância expira se ela parar de anunciar.
+# O catálogo aprendido fica guardado mesmo se o setor cair, para a resposta parcial avisar o que faltou (RF04).
+# Endereços sem anúncio recente saem do round robin; se nenhum estiver recente (ex.: RabbitMQ fora),
+# usa o último conhecido e a própria chamada decide se o setor está no ar.
 
 import logging
 import re
@@ -30,19 +31,21 @@ class Registro:
             log.info("serviço %s descoberto em %s", servico, anuncio["url"])
 
     def url(self, servico: str) -> str:
-        vivas = self._urls_vivas(servico)
-        if not vivas:
-            raise ServicoIndisponivel("sem anúncio recente")
-        indice = self.proxima.get(servico, 0) % len(vivas)
+        urls = self._urls(servico)
+        if not urls:
+            raise ServicoIndisponivel("serviço não descoberto")
+        indice = self.proxima.get(servico, 0) % len(urls)
         self.proxima[servico] = indice + 1
-        return vivas[indice]
+        return urls[indice]
 
-    def servicos(self) -> dict[str, str | None]:
-        return {servico: next(iter(self._urls_vivas(servico)), None) for servico in self.instancias}
+    def servicos(self) -> dict[str, str]:
+        return {servico: self._urls(servico)[0] for servico in self.instancias}
 
-    def _urls_vivas(self, servico: str) -> list[str]:
+    def _urls(self, servico: str) -> list[str]:
+        vistas = self.instancias.get(servico, {})
         limite = time.monotonic() - VALIDADE_DO_ANUNCIO_S
-        return sorted(url for url, visto_em in self.instancias.get(servico, {}).items() if visto_em >= limite)
+        vivas = sorted(url for url, visto_em in vistas.items() if visto_em >= limite)
+        return vivas or sorted(vistas, key=vistas.get)[-1:]
 
     def _registrar_consulta(self, servico: str, item: dict) -> None:
         dono_atual = self.catalogo.get(item["id"])
