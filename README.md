@@ -79,6 +79,7 @@ Projeto desenvolvido como **Trabalho Final da disciplina de Sistemas Distribuíd
 | **Concorrência e paralelismo (asyncio)** | `async`/`await` em todos os serviços; consultas aos setores executadas em paralelo com `asyncio.gather` |
 | **Sincronização** | `asyncio.Semaphore` limita chamadas simultâneas à IA; `UPDATE` atômico impede que dois empréstimos peguem o último exemplar |
 | **Escalabilidade horizontal e balanceamento de carga** | 2 réplicas do Assistente em máquinas diferentes, com *round robin* no Gateway |
+| **Descoberta de serviços** | Cada setor se anuncia no RabbitMQ a cada 10 s (*heartbeat*) com o seu endereço e o seu catálogo; o Gateway monta o registro sozinho, sem endereços fixos dos setores |
 | **Componentes stateless** | Gateway e Assistente não guardam estado entre requisições e podem ser replicados |
 | **Tolerância a falhas** | Timeouts em toda chamada remota, resposta parcial, nova tentativa na outra réplica, *fallback* entre provedores de IA, *circuit breaker*, modos degradados |
 | **Transparência** (acesso, localização, replicação, falha) | O cliente vê um único schema; não sabe quantas réplicas existem nem quais falharam |
@@ -98,6 +99,7 @@ Projeto desenvolvido como **Trabalho Final da disciplina de Sistemas Distribuíd
 - **Modos degradados:** sem IA para interpretar, oferece o catálogo; sem IA para redigir, devolve os dados (RF05).
 - **Escrita pelos setores** com token: empréstimo e devolução de livros, alteração de eventos (RF06).
 - **Cache invalidado por eventos:** uma alteração apaga o cache em ~50 ms (RF07).
+- **Descoberta de serviços:** cada setor publica o próprio catálogo e se anuncia; um setor novo entra sem mudar o Gateway.
 
 **Consultas do catálogo:** `buscarLivros(termo?)`, `infoBiblioteca`, `calendario(termo?, desde?, ate?)`, `setores(termo?)`.
 
@@ -136,8 +138,8 @@ flowchart TB
     gw -->|"GraphQL (round robin)"| as1
     gw -->|"GraphQL (round robin)"| as2
     gw <--> redis
-    bib -->|evento| mq
-    aca -->|evento| mq
+    bib -->|"eventos e anúncios"| mq
+    aca -->|"eventos e anúncios"| mq
     mq -->|evento| gw
     as1 --> ia
     as2 --> ia
@@ -245,14 +247,14 @@ cp .env.example .env    # SERVICO, INSTANCIA_ID e as variáveis do serviço; sen
 chmod 600 .env
 docker compose up -d --build
 ```
-`SERVICO=biblioteca|academico|assistente` escolhe o que sobe; `COMPOSE_PROFILES=banco` sobe também o PostgreSQL (só biblioteca e acadêmico). Os assistentes recebem as chaves de IA; biblioteca e acadêmico recebem `TOKEN_SETOR` e o `RABBITMQ_URL` apontando para o IP privado da borda.
+`SERVICO=biblioteca|academico|assistente` escolhe o que sobe; `COMPOSE_PROFILES=banco` sobe também o PostgreSQL (só biblioteca e acadêmico). Os assistentes recebem as chaves de IA; biblioteca e acadêmico recebem `TOKEN_SETOR`, o `RABBITMQ_URL` apontando para o IP privado da borda e `URL_ANUNCIADA` com o próprio IP privado (vai no anúncio: é por ele que o Gateway descobre o setor).
 
 **5. Domínio (borda):** crie um subdomínio no [DuckDNS](https://www.duckdns.org) apontando para o IP público da borda. Como o IP muda quando a instância reinicia, a borda o atualiza sozinha com um *timer* do systemd que chama `https://www.duckdns.org/update?domains=SEU_DOMINIO&token=SEU_TOKEN` a cada 30 min e no boot.
 
 **6. Certificado (borda):**
 ```bash
 cd nexo-campus/deploy/borda
-cp .env.example .env    # IPs privados dos serviços e senha do RabbitMQ
+cp .env.example .env    # IPs privados dos assistentes e senha do RabbitMQ (os setores são descobertos pelos anúncios)
 sh ../../nginx/gerar-cert-local.sh ../../nginx/certs   # certificado provisório
 docker compose up -d --build                          # NGINX passa a servir o desafio do Let's Encrypt
 sudo apt install -y certbot

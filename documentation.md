@@ -78,7 +78,7 @@ O Nexo Campus **não é um chatbot: é uma camada de integração dos sistemas d
 3. **Resposta verificável:** toda resposta informa as consultas feitas e os serviços usados (RF02).
 4. **Funciona sem IA:** o modo cru continua entregando os dados se a IA falhar (RF03, RF05).
 5. **Cruza setores numa pergunta só:** "se eu pegar um livro hoje, devolvo antes do fim do semestre?" junta biblioteca, calendário e a data de hoje.
-6. **Evolui sem refazer:** um setor novo é um serviço novo e algumas entradas no catálogo.
+6. **Evolui sem refazer:** um setor novo é um serviço novo que publica o próprio catálogo; o Gateway o descobre sozinho, sem mudar código (ADR-016).
 
 **Em uma frase:** o Nexo Campus mantém a estrutura previsível de um chatbot tradicional (catálogo fechado, validação, consultas fixas) e usa a IA só nas duas tarefas em que as regras escritas à mão são fracas: **entender texto livre** e **redigir uma resposta que junta e calcula dados**. Se a IA falhar, o que sobra é justamente o chatbot tradicional: o menu de consultas (RF05).
 
@@ -237,7 +237,7 @@ flowchart TB
 
     subgraph nucleo["Nexo Campus (núcleo de integração)"]
         nginx["NGINX<br/>[Reverse proxy + terminação TLS + página web]<br/>Único ponto público de entrada"]
-        gw["Gateway<br/>[Python, FastAPI + Strawberry]<br/>Schema GraphQL público, catálogo de consultas,<br/>orquestração, paralelismo, timeouts, cache"]
+        gw["Gateway<br/>[Python, FastAPI + Strawberry]<br/>Schema GraphQL público, registro de serviços<br/>e catálogo (descoberta), orquestração, paralelismo, timeouts, cache"]
         as1["Assistente #1<br/>[Python, FastAPI + Strawberry]<br/>Interpreta perguntas e redige respostas"]
         as2["Assistente #2<br/>[réplica]"]
         redis[("Redis<br/>cache")]
@@ -275,7 +275,7 @@ flowchart TB
 | Container | Responsabilidade (uma frase) | Dono dos dados | Tem estado? |
 |---|---|---|---|
 | **NGINX** | Receber o tráfego externo por HTTPS (terminação TLS), servir a página web e repassar `/graphql` ao Gateway | — | Não |
-| **Gateway** | Expor o schema público, manter o catálogo de consultas e orquestrar as chamadas aos serviços | — (o cache fica no Redis) | **Não** |
+| **Gateway** | Expor o schema público, montar o registro de serviços e o catálogo a partir dos anúncios dos setores (ADR-016) e orquestrar as chamadas aos serviços | — (o cache fica no Redis) | **Não** |
 | **Assistente** | Transformar a pergunta numa escolha de consultas (interpretar) e os dados numa resposta em texto (redigir) | — | **Não** (por isso pode ser replicado) |
 | **Biblioteca** | Fornecer e atualizar os dados do acervo e do funcionamento da biblioteca | Livros, horários, regras | Sim (PostgreSQL) |
 | **Acadêmico** | Fornecer e atualizar os dados do calendário e dos setores administrativos | Calendário, setores, contatos | Sim (PostgreSQL) |
@@ -403,7 +403,7 @@ A IA é a **interface de linguagem natural** do sistema, e não a fonte dos dado
 | Determinar `consultasExecutadas` e `servicosIndisponiveis` (fatos) | Gateway (nunca a IA) |
 | Alterar dados (mutations) | Nunca a IA |
 
-**Catálogo de consultas (RNF01):** é mantido **no Gateway** (fonte única da verdade) e enviado ao Assistente em cada chamada de `interpretar`. O mesmo catálogo é devolvido pela query `catalogo` e usado no modo cru.
+**Catálogo de consultas (RNF01):** cada setor declara as suas consultas (`biblioteca/catalogo.py`, `academico/catalogo.py`) e as publica no anúncio periódico (ADR-016). O Gateway junta os anúncios no **registro de serviços**, valida cada entrada (só consultas de leitura; um `id` pertence a um único setor) e usa o resultado como catálogo: é ele que vai ao Assistente em cada chamada de `interpretar`, que a query `catalogo` devolve e que o modo cru usa. O catálogo continua **fechado**: só entra o que os setores declararam e o Gateway aceitou.
 
 | ID | Serviço | Parâmetros | O que devolve |
 |---|---|---|---|
@@ -690,9 +690,9 @@ Todas as instâncias são **t3.micro**, com a AMI **Debian** (usuário SSH `admi
 
 | Instância | Aceita conexões da internet? | Security Group | Containers | Variáveis de ambiente principais |
 |---|---|---|---|---|
-| EC2-1 borda | Sim | sg-borda | nginx, gateway, redis, rabbitmq | `BIBLIOTECA_URL`, `ACADEMICO_URL`, `ASSISTENTE_URLS`, `REDIS_URL`, `RABBITMQ_URL` |
-| EC2-2 | Não | sg-interno | biblioteca, postgres | `INSTANCIA_ID`, `TOKEN_SETOR`, `DATABASE_URL`, `RABBITMQ_URL` |
-| EC2-3 | Não | sg-interno | academico, postgres | `INSTANCIA_ID`, `TOKEN_SETOR`, `DATABASE_URL`, `RABBITMQ_URL` |
+| EC2-1 borda | Sim | sg-borda | nginx, gateway, redis, rabbitmq | `ASSISTENTE_URLS`, `REDIS_URL`, `RABBITMQ_URL` (os setores são descobertos pelos anúncios, ADR-016) |
+| EC2-2 | Não | sg-interno | biblioteca, postgres | `INSTANCIA_ID`, `URL_ANUNCIADA`, `TOKEN_SETOR`, `DATABASE_URL`, `RABBITMQ_URL` |
+| EC2-3 | Não | sg-interno | academico, postgres | `INSTANCIA_ID`, `URL_ANUNCIADA`, `TOKEN_SETOR`, `DATABASE_URL`, `RABBITMQ_URL` |
 | EC2-4 | Não | sg-interno | assistente | `INSTANCIA_ID`, `IA_PROVEDORES`, `GEMINI_API_KEY`, `GROQ_API_KEY` |
 | EC2-5 | Não | sg-interno | assistente | `INSTANCIA_ID`, `IA_PROVEDORES`, `GEMINI_API_KEY`, `GROQ_API_KEY` |
 
@@ -798,7 +798,7 @@ Todas as instâncias são **t3.micro**, com a AMI **Debian** (usuário SSH `admi
 ### ADR-011: Balanceamento do Assistente no Gateway (lado do cliente)
 - **Contexto:** há duas réplicas do Assistente; é preciso distribuir as chamadas e contornar uma réplica caída. O NGINX também poderia fazer isso.
 - **Decisão:** o Gateway mantém a lista `ASSISTENTE_URLS`, alterna entre elas (round robin) e, se uma falhar, tenta a seguinte.
-- **Consequências:** (+) balanceamento e nova tentativa visíveis no código Python, fáceis de demonstrar. (−) a lista de réplicas é fixa na configuração (sem descoberta de serviços).
+- **Consequências:** (+) balanceamento e nova tentativa visíveis no código Python, fáceis de demonstrar. (−) a lista de réplicas do Assistente é fixa na configuração. Os setores já se registram sozinhos (ADR-016); estender os anúncios ao Assistente é a evolução natural.
 
 ### ADR-012: HTTPS com terminação TLS no NGINX (DuckDNS + Let's Encrypt)
 - **Contexto:** as mutations levam o token do setor no cabeçalho `Authorization`. Em HTTP, ele trafegaria em texto puro pela internet e poderia ser capturado e reutilizado. Um certificado válido exige um nome de domínio, e o IP público do Learner Lab muda quando o laboratório reinicia.
@@ -813,12 +813,18 @@ Todas as instâncias são **t3.micro**, com a AMI **Debian** (usuário SSH `admi
 ### ADR-014: Componentes de entrada e de infraestrutura juntos na instância de borda
 - **Contexto:** NGINX, Gateway, Redis e RabbitMQ poderiam ficar em instâncias separadas, mas o Learner Lab limita o número de instâncias e os créditos.
 - **Decisão:** os quatro rodam na borda, **cada um no seu container**. Eles se comunicam só pela rede, com endereços vindos de variáveis de ambiente (`REDIS_URL`, `RABBITMQ_URL`): estão **juntos na mesma máquina, mas não acoplados**.
-- **Consequências:** (+) menos instâncias; mover Redis e RabbitMQ para outra instância é só trocar o `.env`. (−) **destino compartilhado**: se a borda cair, os quatro caem juntos. A falha do Redis ou do RabbitMQ apenas degrada o sistema (sem cache; cache expira pelo TTL), mas a entrada (NGINX + Gateway) é um **ponto único de falha**. Evolução: duas ou mais instâncias de borda com NGINX + Gateway, atrás de um Load Balancer da AWS, o que é possível porque o Gateway é stateless (RNF06); Redis e RabbitMQ passam então para uma instância própria, compartilhada pelas bordas.
+- **Consequências:** (+) menos instâncias; mover Redis e RabbitMQ para outra instância é só trocar o `.env`. (−) **destino compartilhado**: se a borda cair, os quatro caem juntos. A falha do Redis ou do RabbitMQ apenas degrada o sistema (sem cache; cache expira pelo TTL; sem anúncios, o Gateway segue com os últimos endereços conhecidos e só deixa de descobrir serviços novos), mas a entrada (NGINX + Gateway) é um **ponto único de falha**. Evolução: duas ou mais instâncias de borda com NGINX + Gateway, atrás de um Load Balancer da AWS, o que é possível porque o Gateway é stateless (RNF06); Redis e RabbitMQ passam então para uma instância própria, compartilhada pelas bordas.
 
 ### ADR-015: O Gateway orquestra, e não a IA
 - **Contexto:** uma alternativa seria a IA como agente orquestrador: ela receberia a pergunta e decidiria, chamada a chamada, quais serviços consultar (*tool calling* iterativo), executando as consultas ela mesma.
 - **Decisão:** a orquestração fica no **Gateway**, em código determinístico. A IA participa em dois pontos bem delimitados (interpretar e redigir), e o Gateway valida a interpretação antes de executar qualquer coisa.
 - **Consequências:** (+) paralelismo, timeouts, resposta parcial, cache e fallback ficam sob controle do código, previsíveis e testáveis; no máximo duas chamadas à IA por pergunta (custo e cota previsíveis); `consultasExecutadas` e `servicosIndisponiveis` são fatos registrados pelo Gateway, não relatos da IA; a IA nunca executa nada (RNF01); o sistema funciona sem IA (modo cru). (−) perguntas que exigem várias etapas dependentes ("ache o livro e, pelo assunto, sugira outros") não são atendidas numa única pergunta. Evolução: nível 3 de autonomia (seção 5.5), com o agente usando o mesmo catálogo e as mesmas validações do Gateway.
+
+
+### ADR-016: Descoberta de serviços por anúncios no RabbitMQ
+- **Contexto:** o catálogo e os endereços dos setores ficavam no Gateway (`catalogo.py` e `BIBLIOTECA_URL`/`ACADEMICO_URL`). Um setor novo exigia mudar o código do Gateway, e quem melhor conhece as consultas de um setor é o próprio setor.
+- **Decisão:** cada setor declara o seu catálogo e, a cada 10 s, publica no RabbitMQ um **anúncio** (`<setor>.anuncio`) com o seu endereço (`URL_ANUNCIADA`), a instância e o catálogo: um *heartbeat*. O Gateway consome os anúncios na mesma fila dos eventos e monta o **registro de serviços** (`gateway/registro.py`). Regras: (1) só entram consultas de leitura (`query`, sem `mutation`/`subscription`); (2) um `id` pertence ao primeiro setor que o anunciou; (3) mensagens malformadas são ignoradas; (4) o catálogo aprendido **não expira**, para a resposta parcial continuar avisando de um setor fora (RF04); (5) endereços sem anúncio há 30 s saem do *round robin*, mas, se nenhum estiver recente (ex.: RabbitMQ fora), o Gateway usa o último conhecido e a própria chamada decide se o setor está no ar. As escritas (mutations) continuam declaradas no Gateway.
+- **Consequências:** (+) um setor novo entra sem mudar o Gateway: sobe, anuncia e passa a ser usado pela IA, pelo modo cru e pelo painel de estado; réplicas de um setor com endereços diferentes entram no *round robin* sozinhas; usa o RabbitMQ que já existia. (−) logo após reiniciar, o Gateway fica até 10 s com o catálogo vazio, até o primeiro anúncio; um setor desligado de propósito continua no catálogo até o Gateway reiniciar; quem consegue publicar no RabbitMQ consegue registrar um serviço (mitigado: senha e porta 5672 aberta só às instâncias internas). Alternativas: GraphQL Federation (mais complexa, e a IA ainda precisaria de um catálogo) e catálogo gerado por introspecção (exporia tudo o que o serviço tem).
 
 ---
 
@@ -856,7 +862,7 @@ Todas as instâncias são **t3.micro**, com a AMI **Debian** (usuário SSH `admi
 | Esgotar a cota de IA com perguntas enormes ou em massa | Média | Médio | Pergunta limitada a 300 caracteres (Gateway e página); cache; disjuntor; segundo provedor; modo sem IA. Limite por IP descartado: no campus todos saem pelo mesmo IP (NAT). Evolução: limite global de chamadas à IA no Gateway (*token bucket*) |
 | Usuário digitar dados pessoais, enviados a provedores de IA externos | Baixa | Médio | Aviso na página ("não digite dados pessoais"); só a pergunta e dados públicos do campus vão à IA |
 
-**Débitos técnicos assumidos:** sem login de usuários (token por setor); sem modo conversa; serviços com estado sem réplicas; testes automatizados limitados; circuit breaker sem estado compartilhado entre réplicas; eventos podem se perder se o RabbitMQ cair (sem *outbox*); entrada (NGINX + Gateway) sem redundância (ADR-014); tráfego interno da VPC sem TLS (ADR-012); token de setor fixo, sem expiração nem identificação de quem fez a escrita (evolução: login por funcionário com JWT); containers rodando como root (evolução: usuário sem privilégio no Dockerfile); GraphiQL e introspecção públicos (aceitável: as consultas já são públicas e as escritas exigem token).
+**Débitos técnicos assumidos:** sem login de usuários (token por setor); sem modo conversa; serviços com estado sem réplicas; testes automatizados limitados; circuit breaker sem estado compartilhado entre réplicas; eventos podem se perder se o RabbitMQ cair (sem *outbox*); registro de serviços só em memória (até 10 s de catálogo vazio após reiniciar o Gateway; evolução: guardar o registro no Redis); anúncios aceitos de quem tem a senha do RabbitMQ (evolução: assinar os anúncios); entrada (NGINX + Gateway) sem redundância (ADR-014); tráfego interno da VPC sem TLS (ADR-012); token de setor fixo, sem expiração nem identificação de quem fez a escrita (evolução: login por funcionário com JWT); containers rodando como root (evolução: usuário sem privilégio no Dockerfile); GraphiQL e introspecção públicos (aceitável: as consultas já são públicas e as escritas exigem token).
 
 ---
 
@@ -897,6 +903,7 @@ Todas as instâncias são **t3.micro**, com a AMI **Debian** (usuário SSH `admi
 | Microsserviços e API Gateway (SD 02) | Seções 4 e 5 | ✅ |
 | Transparência de acesso, localização, replicação e falha (SD 01) | Um único schema público; réplicas e falhas ocultas do cliente | ✅ |
 | Escalabilidade horizontal e balanceamento de carga (SD 01) | Réplicas do Assistente em EC2 diferentes, round robin no Gateway | ✅ |
+| Descoberta de serviços e *heartbeat* | Setores se anunciam no RabbitMQ a cada 10 s; o Gateway monta o registro (ADR-016) | ✅ |
 | Componentes stateless (SD 01) | Gateway e Assistente | ✅ |
 | Concorrência com asyncio, I/O-bound (SD 03) | `async`/`await` em todos os serviços; `asyncio.gather` | ✅ |
 | Sincronização com semáforo (SD 05) | `asyncio.Semaphore` no Assistente | ✅ |
