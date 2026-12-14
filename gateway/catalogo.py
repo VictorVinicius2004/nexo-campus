@@ -1,4 +1,5 @@
 # Catálogo fechado de consultas (RNF01): a única lista que a IA e o modo cru podem usar.
+# As consultas vêm dos anúncios dos setores (registro.py); aqui ficam a estrutura e a validação.
 
 from dataclasses import dataclass, field
 
@@ -21,71 +22,22 @@ class Consulta:
     parametros: list[Parametro] = field(default_factory=list)
 
 
-CATALOGO: dict[str, Consulta] = {
-    c.id: c
-    for c in [
-        Consulta(
-            id="buscarLivros",
-            servico="biblioteca",
-            descricao="Livros do acervo e quantos exemplares estão disponíveis; o termo filtra por título, autor ou assunto (sem termo, lista todo o acervo)",
-            parametros=[Parametro("termo", "palavras do título, autor ou assunto")],
-            documento="""query($termo: String) {
-                buscarLivros(termo: $termo) { id titulo autor assunto ano totalExemplares disponiveis }
-            }""",
-        ),
-        Consulta(
-            id="infoBiblioteca",
-            servico="biblioteca",
-            descricao="Horários de funcionamento da biblioteca e regras de empréstimo (prazo, limite, multa)",
-            documento="""query {
-                infoBiblioteca {
-                    horarios { diaSemana abertura fechamento } diasFechada
-                    prazoEmprestimoDias limiteLivros multaPorDia regras
-                }
-            }""",
-        ),
-        Consulta(
-            id="calendario",
-            servico="academico",
-            descricao="Eventos do calendário acadêmico: semestre, provas, feriados, recesso, matrícula e eventos",
-            parametros=[
-                Parametro("termo", "palavras do título ou tipo do evento"),
-                Parametro("desde", "data inicial AAAA-MM-DD"),
-                Parametro("ate", "data final AAAA-MM-DD"),
-            ],
-            documento="""query($termo: String, $desde: String, $ate: String) {
-                calendario(termo: $termo, desde: $desde, ate: $ate) { id titulo tipo dataInicio dataFim }
-            }""",
-        ),
-        Consulta(
-            id="setores",
-            servico="academico",
-            descricao="Setores do campus: o que fazem, local, horário de atendimento e contato",
-            parametros=[Parametro("termo", "nome do setor ou assunto atendido")],
-            documento="""query($termo: String) {
-                setores(termo: $termo) { id nome local horarioAtendimento contato descricao }
-            }""",
-        ),
-    ]
-}
-
-
 @dataclass(frozen=True)
 class ConsultaPedida:
     id: str
     parametros: dict
 
 
-def validar(pedidas: list[ConsultaPedida]) -> list[str]:
+def validar(pedidas: list[ConsultaPedida], catalogo: dict[str, Consulta]) -> list[str]:
     if not pedidas:
         return ["nenhuma consulta informada"]
     if len(pedidas) > MAX_CONSULTAS:
         return [f"no máximo {MAX_CONSULTAS} consultas por vez"]
-    return [erro for pedida in pedidas for erro in _erros_da_consulta(pedida)]
+    return [erro for pedida in pedidas for erro in _erros_da_consulta(pedida, catalogo)]
 
 
-def _erros_da_consulta(pedida: ConsultaPedida) -> list[str]:
-    consulta = CATALOGO.get(pedida.id)
+def _erros_da_consulta(pedida: ConsultaPedida, catalogo: dict[str, Consulta]) -> list[str]:
+    consulta = catalogo.get(pedida.id)
     if consulta is None:
         return [f"consulta '{pedida.id}' não existe no catálogo"]
     if not isinstance(pedida.parametros, dict):
@@ -105,12 +57,12 @@ def _erros_da_consulta(pedida: ConsultaPedida) -> list[str]:
     return erros
 
 
-def descrever_para_ia() -> list[dict]:
+def descrever_para_ia(catalogo: dict[str, Consulta]) -> list[dict]:
     return [
         {
             "id": c.id,
             "descricao": c.descricao,
             "parametros": [{"nome": p.nome, "descricao": p.descricao, "obrigatorio": p.obrigatorio} for p in c.parametros],
         }
-        for c in CATALOGO.values()
+        for c in catalogo.values()
     ]

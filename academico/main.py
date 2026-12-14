@@ -1,5 +1,6 @@
 # Serviço Acadêmico: calendário acadêmico e setores do campus, com API GraphQL.
 
+import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -11,10 +12,12 @@ from fastapi import FastAPI
 from strawberry.fastapi import GraphQLRouter
 
 from autorizacao import exigir_token_do_setor
-from eventos import criar_publicador
+from catalogo import CATALOGO
+from eventos import anunciar_periodicamente, criar_publicador
 
 SERVICO = "academico"
 INSTANCIA_ID = os.getenv("INSTANCIA_ID", "local")
+URL_ANUNCIADA = os.getenv("URL_ANUNCIADA")
 DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://nexo:nexo@localhost:5432/academico")
 
 ATUALIZAR_EVENTO = """
@@ -126,7 +129,11 @@ class Mutation:
 async def ciclo_de_vida(app: FastAPI):
     global banco
     banco = await asyncpg.create_pool(DATABASE_URL, min_size=1, max_size=5)
+    anuncio = {"url": URL_ANUNCIADA, "instancia": INSTANCIA_ID, "catalogo": CATALOGO}
+    anunciante = asyncio.create_task(anunciar_periodicamente(publicador, anuncio)) if URL_ANUNCIADA else None
     yield
+    if anunciante is not None:
+        anunciante.cancel()
     await banco.close()
 
 

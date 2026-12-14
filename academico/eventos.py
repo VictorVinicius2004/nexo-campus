@@ -1,5 +1,5 @@
-# Publicação de eventos de alteração no RabbitMQ (RF07). A alteração já está gravada no banco:
-# se o RabbitMQ falhar, só registra no log, e o cache antigo expira pelo TTL (RNF05).
+# Publicação no RabbitMQ: eventos de alteração (RF07) e o anúncio periódico do serviço (descoberta de serviços).
+# A alteração já está gravada no banco: se o RabbitMQ falhar, só registra no log, e o cache antigo expira pelo TTL (RNF05).
 
 import asyncio
 import json
@@ -13,6 +13,7 @@ log = logging.getLogger("eventos")
 
 TROCA = "nexo.eventos"
 ESPERA_MAXIMA_S = 2
+INTERVALO_DO_ANUNCIO_S = 10
 
 
 class PublicadorRabbitMQ:
@@ -48,3 +49,9 @@ class SemPublicador:
 
 def criar_publicador(url: str | None, servico: str) -> PublicadorRabbitMQ | SemPublicador:
     return PublicadorRabbitMQ(url, servico) if url else SemPublicador()
+
+
+async def anunciar_periodicamente(publicador, anuncio: dict) -> None:
+    while True:
+        await publicador.publicar("anuncio", anuncio)
+        await asyncio.sleep(INTERVALO_DO_ANUNCIO_S)

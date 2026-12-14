@@ -22,8 +22,6 @@ services:
     build: ./gateway
     environment:
       INSTANCIA_ID: gateway-local
-      BIBLIOTECA_URL: http://biblioteca:8000
-      ACADEMICO_URL: http://academico:8000
       ASSISTENTE_URLS: http://assistente1:8000,http://assistente2:8000
       REDIS_URL: redis://redis:6379/0
       RABBITMQ_URL: amqp://nexo:nexo@rabbitmq:5672/
@@ -46,6 +44,7 @@ services:
     build: ./biblioteca
     environment:
       INSTANCIA_ID: biblioteca-local
+      URL_ANUNCIADA: http://biblioteca:8000
       DATABASE_URL: postgresql://nexo:nexo@postgres-biblioteca:5432/biblioteca
       RABBITMQ_URL: amqp://nexo:nexo@rabbitmq:5672/
       TOKEN_SETOR: token-biblioteca-local
@@ -73,6 +72,7 @@ services:
     build: ./academico
     environment:
       INSTANCIA_ID: academico-local
+      URL_ANUNCIADA: http://academico:8000
       DATABASE_URL: postgresql://nexo:nexo@postgres-academico:5432/academico
       RABBITMQ_URL: amqp://nexo:nexo@rabbitmq:5672/
       TOKEN_SETOR: token-secretaria-local

@@ -7,7 +7,7 @@ from cache import TTL_INTERPRETACAO_S, chave_da_interpretacao
 from catalogo import ConsultaPedida, descrever_para_ia, validar
 from consultas import executar_consultas
 from servicos import Assistentes, ErroNoServico, ServicoIndisponivel, Setores
-from tipos import ConsultaDisponivel, ModoResposta, Resposta, ResultadoConsultas, UsoDaIA
+from tipos import ModoResposta, Resposta, ResultadoConsultas, UsoDaIA
 
 TAMANHO_MAXIMO = 300
 
@@ -29,11 +29,11 @@ FALHA_NA_REDACAO = "Não foi possível redigir a resposta. Veja abaixo os dados 
 
 
 class Pergunta:
-    def __init__(self, setores: Setores, assistentes: Assistentes, cache, catalogo: list[ConsultaDisponivel]):
+    def __init__(self, setores: Setores, assistentes: Assistentes, cache, catalogo_publico):
         self.setores = setores
         self.assistentes = assistentes
         self.cache = cache
-        self.catalogo = catalogo
+        self.catalogo_publico = catalogo_publico
 
     async def responder(self, texto: str) -> Resposta:
         if not texto.strip() or len(texto) > TAMANHO_MAXIMO:
@@ -46,7 +46,7 @@ class Pergunta:
 
         uso_da_ia = [_uso("interpretar", interpretacao)]
         pedidas = _consultas_pedidas(interpretacao["consultas"])
-        if pedidas is None or validar(pedidas):
+        if pedidas is None or validar(pedidas, self.setores.registro.catalogo):
             return self._escolha_manual(NAO_ENTENDI, uso_da_ia)
 
         await self.cache.gravar(chave, interpretacao, TTL_INTERPRETACAO_S)
@@ -56,7 +56,8 @@ class Pergunta:
     async def _interpretar(self, texto: str, chave: str) -> dict:
         if (em_cache := await self.cache.ler(chave)) is not None:
             return {**em_cache, "provedorIa": "cache", "instancia": "redis"}
-        resposta = await self.assistentes.executar(INTERPRETAR, _variaveis_interpretar(texto))
+        catalogo = descrever_para_ia(self.setores.registro.catalogo)
+        resposta = await self.assistentes.executar(INTERPRETAR, _variaveis_interpretar(texto, catalogo))
         return resposta["interpretar"]
 
     async def _redigir(self, texto: str, resultado: ResultadoConsultas, uso_da_ia: list[UsoDaIA]) -> Resposta:
@@ -73,7 +74,7 @@ class Pergunta:
             texto=mensagem,
             consultas_executadas=[],
             servicos_indisponiveis=[],
-            sugestoes=self.catalogo,
+            sugestoes=self.catalogo_publico(),
             uso_da_ia=uso_da_ia,
         )
 
@@ -83,8 +84,8 @@ def _hoje() -> str:
     return f"{agora.date().isoformat()} ({DIAS_DA_SEMANA[agora.weekday()]})"
 
 
-def _variaveis_interpretar(texto: str) -> dict:
-    return {"pergunta": texto, "catalogo": descrever_para_ia(), "hoje": _hoje()}
+def _variaveis_interpretar(texto: str, catalogo: list[dict]) -> dict:
+    return {"pergunta": texto, "catalogo": catalogo, "hoje": _hoje()}
 
 
 def _variaveis_redigir(texto: str, resultado: ResultadoConsultas) -> dict:

@@ -11,27 +11,25 @@ from strawberry.fastapi import GraphQLRouter
 from strawberry.scalars import JSON
 
 from cache import criar_cache
-from catalogo import CATALOGO, ConsultaPedida, validar
+from catalogo import ConsultaPedida, validar
 from consultas import executar_consultas
 from eventos import consumir_eventos
 from mutacoes import ATUALIZAR_EVENTO, REGISTRAR_DEVOLUCAO, REGISTRAR_EMPRESTIMO, repassar_mutacao
 from pergunta import Pergunta
+from registro import Registro
 from servicos import Assistentes, ClienteGraphQL, Setores
 from tipos import ConsultaDisponivel, ConsultaEntrada, Parametro, Resposta, ResultadoConsultas
 
 INSTANCIA_ID = os.getenv("INSTANCIA_ID", "local")
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-URLS_SETORES = {
-    "biblioteca": os.getenv("BIBLIOTECA_URL", "http://localhost:8001"),
-    "academico": os.getenv("ACADEMICO_URL", "http://localhost:8002"),
-}
 RABBITMQ_URL = os.getenv("RABBITMQ_URL")
 ASSISTENTE_URLS = [url.strip() for url in os.getenv("ASSISTENTE_URLS", "http://localhost:8003").split(",")]
 
 cliente_setores = ClienteGraphQL(timeout_s=float(os.getenv("TIMEOUT_SERVICOS_S", "3")))
 cliente_assistentes = ClienteGraphQL(timeout_s=float(os.getenv("TIMEOUT_ASSISTENTE_S", "12")))
-setores = Setores(cliente_setores, URLS_SETORES)
+registro = Registro()
+setores = Setores(cliente_setores, registro)
 assistentes = Assistentes(cliente_assistentes, ASSISTENTE_URLS)
 cache = criar_cache(os.getenv("REDIS_URL"))
 
@@ -44,11 +42,11 @@ def catalogo_publico() -> list[ConsultaDisponivel]:
             descricao=c.descricao,
             parametros=[Parametro(nome=p.nome, descricao=p.descricao, obrigatorio=p.obrigatorio) for p in c.parametros],
         )
-        for c in CATALOGO.values()
+        for c in registro.catalogo.values()
     ]
 
 
-pergunta = Pergunta(setores, assistentes, cache, catalogo_publico())
+pergunta = Pergunta(setores, assistentes, cache, catalogo_publico)
 
 
 @strawberry.type
@@ -64,7 +62,7 @@ class Query:
     @strawberry.field(description="RF03, RF04: modo cru, executa até 3 consultas do catálogo em paralelo, sem IA")
     async def consultar(self, consultas: list[ConsultaEntrada]) -> ResultadoConsultas:
         pedidas = [ConsultaPedida(id=c.id, parametros=c.parametros or {}) for c in consultas]
-        if erros := validar(pedidas):
+        if erros := validar(pedidas, registro.catalogo):
             raise ValueError("; ".join(erros))
         return await executar_consultas(setores, cache, pedidas)
 
@@ -94,7 +92,7 @@ class Mutation:
 
 @asynccontextmanager
 async def ciclo_de_vida(app: FastAPI):
-    consumidor = asyncio.create_task(consumir_eventos(RABBITMQ_URL, cache)) if RABBITMQ_URL else None
+    consumidor = asyncio.create_task(consumir_eventos(RABBITMQ_URL, cache, registro)) if RABBITMQ_URL else None
     yield
     if consumidor is not None:
         consumidor.cancel()
@@ -114,6 +112,12 @@ async def health() -> dict:
 
 @app.get("/status")
 async def status() -> dict:
-    servicos = {**URLS_SETORES, **{f"assistente{i}": url for i, url in enumerate(ASSISTENTE_URLS, start=1)}}
-    saudes = await asyncio.gather(*(cliente_setores.verificar_saude(url) for url in servicos.values()))
+    servicos = {**registro.servicos(), **{f"assistente{i}": url for i, url in enumerate(ASSISTENTE_URLS, start=1)}}
+    saudes = await asyncio.gather(*(_saude(url) for url in servicos.values()))
     return {"gateway": INSTANCIA_ID, "servicos": dict(zip(servicos, saudes))}
+
+
+async def _saude(url: str | None) -> dict:
+    if url is None:
+        return {"ok": False, "erro": "sem anúncio recente"}
+    return await cliente_setores.verificar_saude(url)

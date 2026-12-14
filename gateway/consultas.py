@@ -3,7 +3,7 @@
 import asyncio
 
 from cache import TTL_DADOS_S, chave_dos_dados
-from catalogo import CATALOGO, ConsultaPedida
+from catalogo import ConsultaPedida
 from servicos import ErroNoServico, ServicoIndisponivel, Setores
 from tipos import ConsultaExecutada, ResultadoConsultas
 
@@ -15,7 +15,7 @@ async def executar_consultas(setores: Setores, cache, pedidas: list[ConsultaPedi
 
 
 async def _executar(setores: Setores, cache, pedida: ConsultaPedida) -> ConsultaExecutada:
-    consulta = CATALOGO[pedida.id]
+    consulta = setores.registro.catalogo[pedida.id]
     chave = chave_dos_dados(consulta.servico, pedida.id, pedida.parametros)
     if (dados_em_cache := await cache.ler(chave)) is not None:
         return _resultado(pedida, consulta.servico, dados=dados_em_cache, origem="cache")

@@ -41,12 +41,12 @@ class ClienteGraphQL:
 
 
 class Setores:
-    def __init__(self, cliente: ClienteGraphQL, urls: dict[str, str]):
+    def __init__(self, cliente: ClienteGraphQL, registro):
         self.cliente = cliente
-        self.urls = urls
+        self.registro = registro
 
     async def consultar(self, servico: str, documento: str, variaveis: dict, cabecalhos: dict | None = None) -> dict:
-        return await self.cliente.executar(self.urls[servico], documento, variaveis, cabecalhos)
+        return await self.cliente.executar(self.registro.url(servico), documento, variaveis, cabecalhos)
 
 
 class Assistentes:
