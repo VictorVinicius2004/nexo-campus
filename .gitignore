@@ -5,6 +5,7 @@ Local/
 chaves_API_IA.txt
 .env
 *.env
+.env.*
 !.env.example
 *.pem
 
