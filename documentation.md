@@ -92,7 +92,7 @@ O Nexo Campus **não é um chatbot: é uma camada de integração dos sistemas d
 | ----- | ----------- |
 | **Aluno** (principal) | Respostas rápidas e corretas sobre o campus |
 | **Visitante / comunidade externa** | Informações públicas (horários, setores, eventos) |
-| **Funcionário de setor** (biblioteca, secretaria) | Registrar as operações do seu setor (RF06) |
+| **Setores** (biblioteca, secretaria) | Continuar donos dos seus dados e avisar o Nexo Campus quando eles mudam (RF06) |
 | **Avaliadores da disciplina** | Ver conceitos de sistemas distribuídos aplicados e demonstráveis |
 
 ---
@@ -119,14 +119,14 @@ Decisões que **não** foram escolhas de projeto, mas condicionam todas as outra
 ```mermaid
 flowchart TD
     AlunoEVisitante["Aluno e visitante<br/>[Pessoa]<br/>Faz perguntas sobre o campus"]
-    funcionario["Funcionário de setor<br/>[Pessoa]<br/>Registra operações do setor"]
+    setor["Setor: biblioteca ou secretaria<br/>[identificado pelo token do setor]<br/>Registra alterações dos seus dados"]
 
     sistema["Nexo Campus<br/>[Sistema de Software]<br/>Integra os sistemas dos setores e responde<br/>perguntas em linguagem natural"]
 
     ia["APIs de IA (Gemini, Groq)<br/>[Sistemas Externos]<br/>Interpretam perguntas e redigem respostas"]
 
     AlunoEVisitante -- "Pergunta / consulta<br/>[página web, GraphQL sobre HTTPS]" --> sistema
-    funcionario -- "Registra empréstimo, devolução, evento<br/>[GraphQL mutation + token, HTTPS]" --> sistema
+    setor -- "Registra empréstimo, devolução, evento<br/>[GraphQL mutation + token, HTTPS]" --> sistema
     sistema -- "Prompts<br/>[HTTPS/JSON]" --> ia
 ```
 
@@ -138,16 +138,18 @@ Um caso de uso descreve **o que cada ator consegue fazer** no sistema. Comportam
 | ---- | ----------- | ---------- |
 | Aluno / Visitante | Perguntar em linguagem natural ("O livro X está disponível?") | RF01, RF02, RF04, RF05 |
 | Aluno / Visitante | Consultar dados diretamente, escolhendo uma consulta do catálogo | RF03 |
-| Funcionário da biblioteca | Registrar empréstimo ou devolução de um livro | RF06, RF07, RNF03 |
-| Funcionário da secretaria | Alterar um evento do calendário acadêmico | RF06, RF07, RNF03 |
+| Setor: Biblioteca (com o seu token) | Registrar empréstimo ou devolução de um livro | RF06, RF07, RNF03 |
+| Setor: Secretaria (com o seu token) | Alterar um evento do calendário acadêmico | RF06, RF07, RNF03 |
+
+> **Por que o ator é o setor, e não um funcionário.** Num campus real, a Biblioteca e o Acadêmico seriam os sistemas que cada setor já usa, independentes do Nexo Campus. Como não há acesso a eles (seção 2), foram construídos neste trabalho, com dados fictícios. A independência, porém, é real: cada um é um serviço próprio, numa máquina própria, com o seu próprio banco, e só ele altera os seus dados. As *mutations* representam o que o sistema do setor faria ao alterar um dado: gravar e avisar o Nexo Campus. O sistema não tem login nem tela de funcionário; quem escreve é identificado apenas pelo token do setor (ADR-010).
 
 O Mermaid não tem um tipo próprio para diagramas de casos de uso da UML, então o diagrama abaixo usa um *flowchart* com a notação da UML: atores fora do sistema, casos de uso em elipses dentro da fronteira do sistema e o relacionamento «extend» tracejado.
 
 ```mermaid
 flowchart LR
     aluno(["Ator: Aluno ou visitante"])
-    bib(["Ator: Funcionário da biblioteca"])
-    sec(["Ator: Funcionário da secretaria"])
+    bib(["Ator: Setor Biblioteca (token)"])
+    sec(["Ator: Setor Secretaria (token)"])
 
     subgraph sistema["Nexo Campus"]
         direction TB
@@ -231,7 +233,7 @@ Os serviços **Biblioteca** e **Acadêmico** representam os **sistemas autônomo
 ```mermaid
 flowchart TB
     user["Aluno / Visitante"]
-    func["Funcionário de setor"]
+    func["Setor (com o seu token)"]
 
     subgraph nucleo["Nexo Campus (núcleo de integração)"]
         nginx["NGINX<br/>[Reverse proxy + terminação TLS + página web]<br/>Único ponto público de entrada"]
@@ -619,7 +621,7 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     autonumber
-    actor F as Funcionário
+    actor F as Setor (token)
     participant G as Gateway
     participant B as Biblioteca
     participant MQ as RabbitMQ

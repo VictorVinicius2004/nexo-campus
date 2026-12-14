@@ -110,7 +110,7 @@ Projeto desenvolvido como **Trabalho Final da disciplina de Sistemas Distribuíd
 ```mermaid
 flowchart TB
     user["Aluno / Visitante"]
-    func["Funcionário de setor"]
+    func["Setor (com o seu token)"]
 
     subgraph borda["EC2 borda (única pública)"]
         nginx["NGINX<br/>HTTPS + página web"]
@@ -142,6 +142,8 @@ flowchart TB
     as1 --> ia
     as2 --> ia
 ```
+
+**Sobre os setores:** num campus real, Biblioteca e Acadêmico seriam os sistemas que cada setor já usa, independentes do Nexo Campus. Sem acesso a eles, foram construídos neste trabalho com dados fictícios. O que é simulado é o dono desses sistemas, não a distribuição: cada um roda como serviço próprio, em máquina própria, com o seu banco. As escritas (RF06) representam o sistema do setor avisando uma alteração; quem escreve é identificado pelo token do setor, não por um login de pessoa.
 
 **Fluxo de uma pergunta:** Gateway → Assistente (*interpretar*: qual consulta fazer?) → Gateway valida no catálogo → Biblioteca e Acadêmico **em paralelo** (ou cache) → Assistente (*redigir*) → resposta com as fontes.
 
